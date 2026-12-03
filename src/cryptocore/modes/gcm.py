@@ -32,6 +32,7 @@ class GHASH:
     """Потоковый GHASH, таблица 16 x 256 для фиксированного H."""
 
     def __init__(self, h: bytes):
+        """Строит таблицы GHASH для значения H длиной 16 байт."""
         if len(h) != 16:
             raise ValueError("GHASH subkey must contain 16 bytes")
         self._tables = []
@@ -50,6 +51,7 @@ class GHASH:
         self._buffer = b""
 
     def _block(self, block):
+        """Добавляет один полный блок к состоянию GHASH."""
         encoded = (self._value ^ int.from_bytes(block, "big")).to_bytes(16, "big")
         value = 0
         for table, byte in zip(self._tables, encoded):
@@ -71,12 +73,14 @@ class GHASH:
             self._buffer = b""
 
     def digest(self):
+        """Возвращает состояние GHASH; неполное поле требует pad()."""
         if self._buffer:
             raise ValueError("GHASH must be padded before digest")
         return self._value.to_bytes(16, "big")
 
 
 def _j0(aes, nonce):
+    """Получает J0 напрямую для nonce 12 байт или через GHASH."""
     if not isinstance(nonce, (bytes, bytearray, memoryview)):
         raise TypeError("nonce must be bytes-like")
     nonce = bytes(nonce)
@@ -95,6 +99,7 @@ class GCTR:
     """Потоковый счётчик inc32; неполный блок продолжается следующим update."""
 
     def __init__(self, aes, j0):
+        """Начинает поток inc32 после готового 16-байтного J0."""
         self._aes = aes
         self._prefix = j0[:12]
         self._counter = int.from_bytes(j0[12:], "big")
@@ -102,6 +107,7 @@ class GCTR:
         self._length = 0
 
     def update(self, data):
+        """Преобразует часть сообщения, сохраняя хвост гаммы до следующей."""
         if self._length + len(data) > MAX_DATA_BYTES:
             raise ValueError("GCM plaintext exceeds the counter limit")
         self._length += len(data)
@@ -126,6 +132,7 @@ class GCMAuthenticator:
     """Вычисляет тег по AAD и ciphertext, не расшифровывая данные."""
 
     def __init__(self, key, nonce, aad=b""):
+        """Проверяет ключ/nonce и полностью поглощает AAD до ciphertext."""
         self.aes = AES128(key)
         self.j0 = _j0(self.aes, nonce)
         self._ghash = GHASH(self.aes.encrypt_block(bytes(16)))
@@ -140,6 +147,7 @@ class GCMAuthenticator:
         self._ghash.pad()
 
     def update(self, ciphertext):
+        """Добавляет ciphertext, отклоняя превышение лимита и финализацию."""
         if self._tag is not None:
             raise ValueError("GCM authentication is already finalized")
         if self._data_length + len(ciphertext) > MAX_DATA_BYTES:
@@ -148,6 +156,7 @@ class GCMAuthenticator:
         self._ghash.update(ciphertext)
 
     def digest(self):
+        """Финализирует длины полей и возвращает полный 16-байтный тег."""
         if self._tag is None:
             self._ghash.pad()
             self._ghash.update((self._aad_length * 8).to_bytes(8, "big") +
@@ -158,6 +167,7 @@ class GCMAuthenticator:
         return self._tag
 
     def verify(self, tag):
+        """Проверяет полный тег через compare_digest или вызывает общий отказ."""
         if not compare_digest(self.digest(), tag):
             raise AuthenticationError("authentication failed")
 
@@ -189,6 +199,7 @@ class GCM:
     """
 
     def __init__(self, key: bytes, nonce: bytes | None = None):
+        """Проверяет ключ и необязательный фиксированный nonce для тестов."""
         aes = AES128(key)  # Проверяем ключ даже до первой операции.
         if nonce is not None:
             _j0(aes, nonce)
@@ -197,11 +208,13 @@ class GCM:
         self.nonce = self._fixed_nonce
 
     def encrypt(self, plaintext: bytes, aad=b"") -> bytes:
+        """Возвращает nonce || ciphertext || tag, генерируя nonce по умолчанию."""
         self.nonce = (self._fixed_nonce if self._fixed_nonce is not None
                       else csprng.generate_random_bytes(12))
         return self.nonce + encrypt(self._key, self.nonce, plaintext, aad)
 
     def decrypt(self, packet: bytes, aad=b"") -> bytes:
+        """Проверяет заголовок/тег пакета до расшифрования сообщения."""
         size = len(self._fixed_nonce) if self._fixed_nonce is not None else 12
         if len(packet) < size + 16:
             raise AuthenticationError("authentication failed")

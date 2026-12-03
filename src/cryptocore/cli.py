@@ -93,6 +93,7 @@ def parse_aad(value: str) -> bytes:
 
 
 def parse_nonce(value: str) -> bytes:
+    """Разбирает ровно 12 байт GCM nonce из строгой hex-строки."""
     if len(value) != 24 or any(c not in "0123456789abcdefABCDEF" for c in value):
         raise argparse.ArgumentTypeError("GCM nonce must contain exactly 24 hexadecimal characters")
     return bytes.fromhex(value)
@@ -250,11 +251,13 @@ def _verify_mac(path: str, actual: bytes, label: str) -> int:
 
 
 def _file_aad(path):
+    """Открывает бинарный AAD лениво и выдаёт ограниченные части."""
     with Path(path).open("rb") as source:
         yield from iter_chunks(source)
 
 
 def _positive_argument(value):
+    """Разбирает положительное целое для параметров KDF."""
     try:
         parsed = int(value)
     except ValueError:
@@ -265,6 +268,7 @@ def _positive_argument(value):
 
 
 def _derive_length(value):
+    """Проверяет длину ключа в пределах 32-битного счётчика PBKDF2."""
     parsed = _positive_argument(value)
     if parsed > MAX_KEY_BYTES:
         raise argparse.ArgumentTypeError("length exceeds the 32-bit block counter limit")
@@ -272,12 +276,14 @@ def _derive_length(value):
 
 
 def _parse_salt(value):
+    """Разбирает бинарную соль из чётного hex без пробелов."""
     if len(value) % 2 or any(c not in "0123456789abcdefABCDEF" for c in value):
         raise argparse.ArgumentTypeError("salt must contain an even number of hexadecimal characters")
     return bytes.fromhex(value)
 
 
 def build_derive_parser():
+    """Создаёт парсер PBKDF2 с единственным источником пароля."""
     parser = argparse.ArgumentParser(prog="cryptocore derive", description="Derive a key with PBKDF2-HMAC-SHA256.")
     password = parser.add_mutually_exclusive_group(required=True)
     password.add_argument("--password", help="password encoded as UTF-8")
@@ -292,6 +298,7 @@ def build_derive_parser():
 
 
 def _run_derive(argv):
+    """Получает ключ, очищает свою копию пароля и публикует результат."""
     args = build_derive_parser().parse_args(argv)
     password = bytearray()
     try:
@@ -327,6 +334,7 @@ def _run_derive(argv):
 
 
 def _run_gcm(args, automatic_output):
+    """Выполняет файловый GCM с общим отказом аутентификации."""
     if automatic_output and Path(args.output_path).exists():
         print(f"error: output file already exists: {args.output_path}", file=sys.stderr)
         return 1

@@ -10,11 +10,13 @@ _CONSTANTS = np.array(_ROUND_CONSTANTS, dtype=np.uint32)
 
 @njit(cache=True, inline="always")
 def _ror(value, shift):
+    """Циклически сдвигает uint32 вправо."""
     return np.uint32((value >> shift) | (value << (32 - shift)))
 
 
 @njit(cache=True, nogil=True)
 def _compress(state, data):
+    """Изменяет восемь слов состояния для полных 64-байтных блоков."""
     words = np.empty(64, dtype=np.uint32)
     for start in range(0, len(data), 64):
         for i in range(16):

@@ -15,6 +15,7 @@ def get_processor(algorithm: str):
 
 @lru_cache(maxsize=2)
 def _load_processor(algorithm: str):
+    """Кэширует доступное собственное JIT-ядро, не сохраняя данные сообщения."""
     if find_spec("numba") is None:
         return None
     return import_module(f"cryptocore.hash.accelerated_{algorithm}").process

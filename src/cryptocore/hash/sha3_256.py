@@ -77,6 +77,7 @@ class SHA3_256:
     name = "sha3-256"
 
     def __init__(self) -> None:
+        """Создаёт нулевое состояние sponge SHA3-256."""
         self._state = [0] * 25
         self._buffer = bytearray()
 

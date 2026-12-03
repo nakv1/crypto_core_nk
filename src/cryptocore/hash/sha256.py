@@ -98,6 +98,7 @@ class SHA256:
     name = "sha256"
 
     def __init__(self) -> None:
+        """Создаёт начальное состояние SHA-256 для пустого сообщения."""
         self._state = list(_INITIAL_STATE)
         self._length = 0
         self._buffer = bytearray()

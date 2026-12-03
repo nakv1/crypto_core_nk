@@ -11,12 +11,14 @@ from cryptocore.mac import HMAC
 
 @lru_cache(maxsize=1)
 def _load_chain():
+    """Загружает необязательное ядро цепочки HMAC один раз."""
     if find_spec("numba") is None:
         return None
     return import_module("cryptocore.kdf.accelerated_pbkdf2").process
 
 
 def _get_chain(iterations):
+    """Выбирает JIT только для длинной цепочки в пределах int64."""
     # На коротких цепочках загрузка NumPy/Numba стоит дороже самого вычисления.
     if (iterations < 1000 or iterations > (1 << 63) - 1
             or os.environ.get("CRYPTOCORE_PURE_PYTHON") == "1"):

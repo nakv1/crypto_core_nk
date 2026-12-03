@@ -4,6 +4,17 @@ CryptoCore — учебная консольная утилита для шиф�
 
 Одноблочный примитив AES предоставляется PyCryptodome. Логика режимов ECB/CBC/CFB/OFB/CTR/GCM, GHASH и дополнение PKCS#7 реализованы в проекте. OpenSSL используется как независимый инструмент проверки совместимости.
 
+## Документация и демонстрация
+
+- [Руководство пользователя](docs/USERGUIDE.md) — установка Windows/Linux/macOS, все команды, форматы, проверка результатов и устранение ошибок.
+- [Справочник API](docs/API.md) — публичные модули, сигнатуры, исключения, ограничения и примеры.
+- [Разработка](docs/DEVELOPMENT.md) — окружение, зафиксированные зависимости, тесты, покрытие и сборка.
+- [План демонстрации](docs/DEMO.md), [изменения](CHANGELOG.md), [правила участия](CONTRIBUTING.md) и [безопасность](SECURITY.md).
+
+Исполняемый показ полного цикла: `python docs/examples/demo.py`. Он проверяет
+получение ключей, GCM, HMAC и отказы при подмене ciphertext, сообщения и AAD.
+Все данные учебные, файлы создаются во временном каталоге.
+
 ## Реализовано
 
 - AES-128;
@@ -27,13 +38,16 @@ CryptoCore — учебная консольная утилита для шиф�
 - собственный PBKDF2-HMAC-SHA256 и команда получения ключей `derive`;
 - иерархия ключей назначения через HMAC и контекст;
 - необязательная JIT-компиляция собственных раундов SHA для больших файлов;
-- модульные, интеграционные и OpenSSL compatibility tests.
+- модульные, интеграционные и OpenSSL compatibility tests;
+- измерение покрытия строк и ветвей, проверки ошибок I/O и исполняемая демонстрация;
+- справочники API/CLI и воспроизводимая конфигурация проверенной среды.
 
 ## Зависимости
 
 - Python 3.10+
 - PyCryptodome 3.23.0
 - pytest 8+ — только для запуска тестов
+- pytest-cov 7.0.0 — измерение покрытия; устанавливается с extra `dev`
 - OpenSSL — необязательный внешний инструмент для compatibility tests
 - Numba 0.61+ — необязательный компилятор для ускорения собственных реализаций SHA и PBKDF2; устанавливается через extra `speed`, вместе с NumPy и llvmlite
 
@@ -64,6 +78,11 @@ python -m pip install -e .
 ```powershell
 python -m pip install -e ".[dev,speed]"
 ```
+
+Точные версии проверенной среды Windows/CPython 3.13 зафиксированы в
+[`requirements/windows-py313.lock`](requirements/windows-py313.lock).
+Инструкции воспроизведения и границы переносимости — в
+[руководстве разработки](docs/DEVELOPMENT.md#окружение-и-зависимости).
 
 Numba компилирует написанные в проекте раунды SHA-256 и Keccak-f[1600] в машинный код. Готовые хеш-функции `hashlib`, OpenSSL и PyCryptodome при вычислении SHA и HMAC не используются. При отсутствии Numba работает реализация на обычном Python. При потоковом хешировании компилятор загружается для частей сообщения от 4096 байт; в PBKDF2 отдельное ускорение цепочки HMAC включается от 1000 итераций. Первый запуск может потребовать компиляции; следующие используют дисковый кэш Numba.
 
@@ -516,6 +535,8 @@ crypto_core_nk/
 │   ├── test_csprng.py
 │   ├── test_ecb.py
 │   ├── test_file_io.py
+│   ├── test_final_integration.py
+│   ├── test_jit_kernel_vectors.py
 │   ├── test_hash_avalanche.py
 │   ├── test_hash_compatibility.py
 │   ├── test_large_file_hash.py
@@ -527,13 +548,25 @@ crypto_core_nk/
 │   ├── test_padding.py
 │   ├── test_sha256.py
 │   ├── test_sha3_256.py
-│   └── test_sts_data.py
+│   ├── test_sts_data.py
+│   └── vectors/README.md
 ├── scripts/
+│   ├── benchmark_aes.py
 │   ├── benchmark_hash.py
 │   ├── check_large_hmac.py
 │   ├── check_large_aad.py
 │   ├── benchmark_kdf.py
 │   └── generate_sts_data.py
+├── docs/
+│   ├── API.md
+│   ├── USERGUIDE.md
+│   ├── DEVELOPMENT.md
+│   ├── DEMO.md
+│   └── examples/demo.py
+├── requirements/windows-py313.lock
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── SECURITY.md
 ├── TESTING.md
 ├── pyproject.toml
 └── README.md
@@ -620,6 +653,16 @@ python -c "from pathlib import Path; assert Path('plaintext.bin').read_bytes() =
 ```powershell
 python -m pytest -q
 ```
+
+Покрытие всех модулей, включая CLI и Python-тела JIT-ядер (нужен extra `speed`):
+
+```powershell
+python -m pytest -q --cov --cov-report=term-missing --cov-report=json:verification_tmp/coverage.json
+```
+
+В `pyproject.toml` установлен порог 91% для совокупного покрытия строк и ветвей.
+Покрытие не означает перебор всех возможных путей исполнения.
+Источники известных ответов перечислены в [tests/vectors](tests/vectors/README.md).
 
 Отдельный запуск OpenSSL compatibility tests:
 

@@ -4,6 +4,7 @@ from cryptocore.aes import encrypt_block
 
 
 def _xor(left, right):
+    """Возвращает побайтовый XOR двух равных по длине блоков."""
     return bytes(a ^ b for a, b in zip(left, right))
 
 
@@ -22,6 +23,7 @@ class CMAC:
     name = "aes-128-cmac"
 
     def __init__(self, key: bytes) -> None:
+        """Проверяет ключ длиной 16 байт и вычисляет два ключа финализации CMAC."""
         if not isinstance(key, (bytes, bytearray, memoryview)):
             raise TypeError("key must be bytes-like")
         self._key = bytes(key)
@@ -33,6 +35,7 @@ class CMAC:
         self._buffer = bytearray()
 
     def _consume(self, block) -> None:
+        """Обрабатывает заведомо не последний блок цепочки CMAC."""
         self._state = encrypt_block(self._key, _xor(self._state, block))
 
     def update(self, data: bytes | bytearray | memoryview) -> None:
@@ -71,6 +74,7 @@ class CMAC:
         return encrypt_block(self._key, _xor(self._state, last))
 
     def hexdigest(self) -> str:
+        """Возвращает полный MAC как 32 строчных hex-символа."""
         return self.digest().hex()
 
     def compute(self, message: bytes | bytearray | memoryview) -> str:

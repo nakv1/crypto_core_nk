@@ -1,0 +1,467 @@
+# API CryptoCore 0.1.0
+
+Python 3.10+. Установка: `python -m pip install -e .`, ускорение — `.[speed]`.
+Публичные интерфейсы перечислены ниже по модулям. Имена с начальным `_` и
+`accelerated_*` — детали реализации; их сигнатуры не гарантируются.
+Импортированные стандартные и сторонние классы не являются API CryptoCore.
+Размеры в этом документе указаны в **байтах**, если явно не сказано иное.
+
+## Связи модулей
+
+```mermaid
+flowchart TD
+    CLI[cli / __main__] --> Files[file_io / aead.files]
+    CLI --> Modes[modes]
+    CLI --> Hash[hash]
+    CLI --> MAC[mac]
+    CLI --> KDF[kdf]
+    CLI --> RNG[csprng]
+    Files --> Modes
+    Modes --> AES[aes: PyCryptodome, один блок]
+    Modes --> Padding[padding]
+    Modes --> RNG
+    MAC --> AES
+    MAC --> Hash
+    KDF --> MAC
+    ETM[aead.etm] --> MAC
+    ETM --> Modes
+    ETM --> RNG
+    Hash --> JIT[необязательные собственные ядра Numba]
+    KDF --> JIT
+```
+
+`cryptocore`, `modes` — пространства имён; `hash`, `mac`, `kdf` также
+реэкспортируют перечисленные ниже классы и функции. `__main__` запускает CLI.
+Совместимость: AES только 128 бит, CFB только CFB-128, GCM с полным тегом 16 байт.
+Пакеты CryptoCore не являются контейнерами OpenSSL `Salted__`, GPG или CMS.
+Проект учебный: собственные раунды SHA, GHASH и Python-код не гарантируют
+постоянное время. Изменения API и форматов отражаются в [CHANGELOG](../CHANGELOG.md).
+
+## `cryptocore.aes`
+
+```python
+BLOCK_SIZE = 16
+encrypt_block(key: bytes, block: bytes) -> bytes
+decrypt_block(key: bytes, block: bytes) -> bytes
+AES128(key: bytes)
+AES128.encrypt_block(block: bytes) -> bytes
+```
+
+Функции шифруют/расшифровывают ровно один блок AES-128. `key` и `block` — по
+16 байт, результат — 16 байт. `AES128` повторно использует расписание ключа;
+его метод выполняет ту же операцию шифрования. Неверная длина вызывает
+`ValueError`, неподходящий тип — `TypeError` со стороны Python/PyCryptodome.
+Это примитив для построения режимов, без IV, padding или аутентификации.
+
+```python
+from cryptocore.aes import AES128, decrypt_block
+key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")  # публичный тестовый ключ
+block = b"0123456789abcdef"
+assert decrypt_block(key, AES128(key).encrypt_block(block)) == block
+```
+
+## `cryptocore.padding`
+
+```python
+BLOCK_SIZE = 16
+class PaddingError(ValueError): ...
+pad(data: bytes) -> bytes
+unpad(data: bytes) -> bytes
+```
+
+`pad` добавляет PKCS#7: от 1 до 16 байт, включая полный блок для кратного
+входа. `unpad` проверяет и удаляет padding; пустой/некратный вход, неверная
+длина или байты дополнения вызывают `PaddingError`. Тип входа — `bytes`.
+Пример: `assert unpad(pad(b"abc")) == b"abc"`. Проверка padding не заменяет MAC.
+
+## `cryptocore.modes.ecb`, `.cbc`, `.cfb`, `.ofb`, `.ctr`
+
+```python
+# ecb
+encrypt(key: bytes, plaintext: bytes) -> bytes
+decrypt(key: bytes, ciphertext: bytes) -> bytes
+encrypt_raw(key: bytes, data: bytes) -> bytes
+decrypt_raw(key: bytes, data: bytes) -> bytes
+class CiphertextLengthError(ValueError): ...
+
+# cbc
+encrypt(key: bytes, iv: bytes, data: bytes) -> bytes
+decrypt(key: bytes, iv: bytes, data: bytes) -> bytes
+encrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes
+decrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes
+class CiphertextLengthError(ValueError): ...
+
+# одинаковые сигнатуры в cfb, ofb, ctr
+encrypt(key: bytes, iv: bytes, data: bytes) -> bytes
+decrypt(key: bytes, iv: bytes, data: bytes) -> bytes
+```
+
+`key` — 16 байт, `iv` — 16 байт; библиотечный вызов не генерирует IV и не
+включает его в результат. Результат — преобразованные `bytes`.
+ECB/CBC `encrypt` добавляют PKCS#7, `decrypt` проверяют и удаляют его.
+Их `raw`-варианты требуют кратную 16 длину, включая нулевую, и не меняют её.
+CFB/OFB/CTR принимают любую длину, сохраняют её и не используют padding.
+CTR трактует IV как начальный 128-битный big-endian счётчик с инкрементом
+по модулю 2^128. Не допускайте повторного использования потока счётчиков.
+
+Неверные размеры ключа/IV или некратный `raw`-вход вызывают `ValueError`.
+ECB/CBC `decrypt` с пустым или некратным ciphertext вызывают свой
+`CiphertextLengthError`, неверное дополнение — `PaddingError`.
+Пустые `raw` и потоковые входы могут не обращаться к AES и потому не проверять
+ключ; перед использованием проверяйте размер ключа независимо от сообщения.
+Эти режимы не аутентифицируют данные; ECB раскрывает повторяющиеся блоки.
+
+```python
+from cryptocore.csprng import generate_random_bytes
+from cryptocore.modes import cbc, cfb, ctr, ecb, ofb
+key = generate_random_bytes(16)
+assert ecb.decrypt(key, ecb.encrypt(key, b"example")) == b"example"
+for mode in (cbc, cfb, ofb, ctr):
+    iv = generate_random_bytes(16)  # новый для каждой операции
+    assert mode.decrypt(key, iv, mode.encrypt(key, iv, b"example")) == b"example"
+```
+
+## `cryptocore.aead` и `cryptocore.modes.gcm`
+
+Для аннотаций ниже `Binary = bytes | bytearray | memoryview`,
+`AAD = Binary | Iterable[Binary]`. Итераторы AAD потребляются один раз;
+повторной операции нужен новый итератор. Строки AAD не кодируются автоматически.
+
+```python
+class AuthenticationError(ValueError): ...
+aad_chunks(aad: AAD) -> Iterator[bytes]
+
+GCM(key: bytes, nonce: bytes | None = None)
+GCM.encrypt(plaintext: bytes, aad: AAD = b"") -> bytes
+GCM.decrypt(packet: bytes, aad: AAD = b"") -> bytes
+
+encrypt(key: bytes, nonce: bytes, data: bytes, aad: AAD = b"") -> bytes
+decrypt(key: bytes, nonce: bytes, data: bytes, aad: AAD = b"") -> bytes
+```
+
+`AuthenticationError` сообщает общий отказ проверки без определения
+неверного поля. `aad_chunks` нормализует части в `bytes`, при небинарной
+части вызывает `TypeError`.
+
+`GCM` проверяет 16-байтный ключ при создании. Без `nonce` каждый `encrypt`
+генерирует новый 12-байтный nonce; поле `nonce` содержит последнее значение
+(до первого шифрования — `None`). Результат — `nonce || ciphertext || tag[16]`.
+`decrypt` читает nonce из пакета. При явном nonce экземпляр использует его
+длину и требует совпадения заголовка. **Не шифруйте повторно с одним nonce
+и ключом**; явный nonce предназначен для тестовых векторов/совместимости.
+
+Функции `encrypt`/`decrypt` принимают nonce отдельно: результат/вход —
+`ciphertext || tag[16]`. Непустой nonce может иметь длину, отличную от 12;
+для таких значений J0 вычисляется через GHASH. Пустой/слишком длинный nonce
+или неверный ключ — `ValueError`, небинарный nonce/AAD — `TypeError`.
+Неверный тег, ключ, AAD, заголовок или короткий пакет — `AuthenticationError`.
+Проверка тега предшествует созданию plaintext.
+
+Лимиты: `MAX_DATA_BYTES = (2**32 - 2) * 16`,
+`MAX_AAD_BYTES = (2**64 - 1) // 8`; превышение — `ValueError`.
+Python/GHASH не гарантируют постоянное время. Случайные nonce не дают
+математической гарантии уникальности: ограничивайте число сообщений на ключ.
+
+```python
+from cryptocore.csprng import generate_random_bytes
+from cryptocore.modes.gcm import GCM
+cipher = GCM(generate_random_bytes(16))
+packet = cipher.encrypt(b"message", aad=b"metadata")
+assert cipher.decrypt(packet, aad=b"metadata") == b"message"
+```
+
+### Низкоуровневые потоковые компоненты GCM
+
+```python
+multiply_gf(x: int, y: int) -> int
+GHASH(h: bytes)
+GHASH.update(data: Binary) -> None
+GHASH.pad() -> None
+GHASH.digest() -> bytes
+GCTR(aes: AES128, j0: bytes)
+GCTR.update(data: bytes) -> bytes
+GCMAuthenticator(key: bytes, nonce: bytes, aad: AAD = b"")
+GCMAuthenticator.update(ciphertext: bytes) -> None
+GCMAuthenticator.digest() -> bytes
+GCMAuthenticator.verify(tag: bytes) -> None
+```
+
+`multiply_gf` умножает два целых 0..2^128−1 в представлении GHASH,
+возвращает целое того же диапазона; вне диапазона — `ValueError`.
+`GHASH` принимает 16-байтный H (иначе `ValueError`), `update` поглощает части,
+`pad` завершает поле нулями до блока, `digest` возвращает 16 байт состояния.
+При непустом неполном блоке `digest` вызывает `ValueError`: сначала `pad`.
+
+`GCTR` требует AES-примитив и **готовый 16-байтный J0**; это не nonce.
+`update` возвращает XOR с потоком inc32, продолжая неполный блок между
+вызовами; лимит данных — как выше (`ValueError`).
+`GCMAuthenticator` сразу поглощает AAD, предоставляет `aes` и `j0` для GCTR,
+затем принимает ciphertext. `digest` финализирует и возвращает 16-байтный
+тег; повторный вызов возвращает тот же тег, `update` после этого запрещён
+(`ValueError`). `verify` финализирует и сравнивает полный тег через
+`secrets.compare_digest`, при несовпадении — `AuthenticationError`.
+
+```python
+from cryptocore.modes.gcm import GCMAuthenticator, GCTR
+key, nonce = bytes(16), bytes(12)  # только публичный тестовый пример
+auth = GCMAuthenticator(key, nonce, b"header")
+stream = GCTR(auth.aes, auth.j0)
+ciphertext = stream.update(b"part 1") + stream.update(b"part 2")
+auth.update(ciphertext)
+tag = auth.digest()
+auth.verify(tag)
+```
+
+## `cryptocore.aead.files`
+
+```python
+encrypt_file(key: bytes, input_path: str | Path, output_path: str | Path,
+             aad: AAD = b"", *, exclusive: bool = False) -> None
+decrypt_file(key: bytes, input_path: str | Path, output_path: str | Path,
+             aad: AAD = b"", *, nonce: bytes | None = None,
+             exclusive: bool = False) -> None
+```
+
+Потоковые GCM-файлы. Шифрование генерирует nonce 12 байт и пишет
+`nonce || ciphertext || tag[16]`. По умолчанию расшифрование читает этот
+формат; при явном `nonce` вход должен содержать только `ciphertext || tag`.
+AAD не записывается: получатель предоставляет те же байты.
+
+Ciphertext при расшифровании сохраняется во временный поток, проверяется,
+затем расшифровывается именно эта копия. До успешной проверки нет plaintext
+и выходного файла. Готовый результат публикуется атомарно, в том числе при
+совпадении путей входа/выхода. `exclusive=True` запрещает замену существующего
+файла даже при гонке; требует поддержки hard link файловой системой.
+Ошибки: `OSError` (чтение, запись, временный диск, публикация),
+`RandomGenerationError`, а также ошибки GCM выше. Прежний результат при
+отказе проверки/записи сохраняется. Временные файлы удаляются при выходе;
+это не гарантирует физического стирания с носителя.
+
+```python
+from cryptocore.aead.files import encrypt_file, decrypt_file
+from cryptocore.csprng import generate_random_bytes
+key = generate_random_bytes(16)
+encrypt_file(key, "message.bin", "message.gcm", b"type=demo")
+decrypt_file(key, "message.gcm", "restored.bin", b"type=demo")
+```
+
+## `cryptocore.aead.etm`
+
+```python
+EncryptThenMAC(key_material: Binary)
+EncryptThenMAC.encrypt(plaintext: bytes, aad: AAD = b"") -> bytes
+EncryptThenMAC.decrypt(packet: bytes, aad: AAD = b"") -> bytes
+```
+
+Материал ровно 48 байт: AES-CTR 16 + HMAC-SHA256 32; неверный тип/размер —
+`TypeError`/`ValueError`. Каждый `encrypt` генерирует новый IV и возвращает
+`IV[16] || ciphertext || HMAC[32]`. MAC аутентифицирует домен версии,
+AES-ключ, IV, ciphertext, AAD и две 64-битные длины в байтах; точная формула
+приведена в [README](../README.md#encrypt-then-mac).
+`decrypt` проверяет MAC до CTR; короткий пакет или подмена —
+`AuthenticationError`. AAD длиной >=2^64 — `ValueError`, ошибка CSPRNG —
+`RandomGenerationError`. Сообщение/пакет целиком в памяти; потокового файлового
+EtM и команды CLI EtM нет. Пример разделения ключей:
+
+```python
+from cryptocore.aead.etm import EncryptThenMAC
+from cryptocore.csprng import generate_random_bytes
+from cryptocore.kdf import derive_key
+master = generate_random_bytes(32)
+cipher = EncryptThenMAC(derive_key(master, "demo/encryption", 16)
+                       + derive_key(master, "demo/authentication", 32))
+packet = cipher.encrypt(b"message", b"header")
+assert cipher.decrypt(packet, b"header") == b"message"
+```
+
+## `cryptocore.hash` (`.sha256`, `.sha3_256`)
+
+```python
+SHA256()
+SHA3_256()
+# методы обоих классов
+update(data: Binary) -> None
+digest() -> bytes
+hexdigest() -> str
+```
+
+Собственные SHA-256 (FIPS 180-4) и SHA3-256 (FIPS 202).
+`digest_size = 32`, `block_size` — 64/136, `name` — `sha256`/`sha3-256`.
+`update` принимает бинарную часть, включая неконтинуальный memoryview,
+небинарный тип вызывает `TypeError`. `digest` возвращает 32 байта,
+`hexdigest` — 64 строчных hex-символа. Оба не меняют состояние;
+дальнейший `update` продолжает исходное сообщение. SHA-256 ограничен
+64-битной длиной в битах; за пределами формата финализация вызывает
+`OverflowError`. Хеш не подтверждает подлинность без секретного ключа.
+
+```python
+from cryptocore.hash import SHA256, SHA3_256
+for algorithm in (SHA256, SHA3_256):
+    state = algorithm()
+    state.update(b"a")
+    state.update(b"bc")
+    print(state.hexdigest())
+```
+
+`cryptocore.hash.acceleration.get_processor(algorithm: str)` — служебный
+селектор: для `sha256`/`sha3` возвращает функцию `(state, data) -> state`
+или `None` при отсутствии Numba/`CRYPTOCORE_PURE_PYTHON=1`. Неизвестное имя
+при включённом JIT может вызвать `ModuleNotFoundError`. Обычным пользователям
+достаточно классов выше. Крупные части от 4096 байт обрабатываются собственными
+скомпилированными раундами; ответы и потоковый контракт сохраняются.
+
+## `cryptocore.mac` (`.hmac`, `.cmac`)
+
+```python
+HMAC(key: Binary, hash_function: str = "sha256")
+CMAC(key: Binary)
+# методы обоих классов
+update(data: Binary) -> None
+digest() -> bytes
+hexdigest() -> str
+compute(message: Binary) -> str
+# дополнительно HMAC
+digest_message(message: Binary) -> bytes
+```
+
+HMAC использует собственную SHA256, принимает ключ любой длины (включая
+пустой для тестов), `hash_function` допускает только `sha256` (`ValueError`).
+AES-CMAC требует ровно 16 байт (`ValueError`). Небинарный ключ/сообщение —
+`TypeError`. HMAC: `block_size=64`, `digest_size=32`, `name="hmac-sha256"`;
+CMAC: `block_size=16`, `digest_size=16`, `name="aes-128-cmac"`.
+
+`update` добавляет часть сообщения; `digest` и `hexdigest` возвращают полный
+MAC без изменения состояния. `compute` вычисляет отдельное сообщение с тем
+же ключом и возвращает hex, не добавляя его в рабочий поток.
+`digest_message` — аналог `compute` HMAC с результатом `bytes`.
+Для сравнения используйте `secrets.compare_digest`, не усекать теги.
+MAC не шифрует данные и не является цифровой подписью.
+
+```python
+from secrets import compare_digest
+from cryptocore.csprng import generate_random_bytes
+from cryptocore.mac import HMAC, CMAC
+for mac in (HMAC(generate_random_bytes(32)), CMAC(generate_random_bytes(16))):
+    expected = bytes.fromhex(mac.compute(b"message"))
+    mac.update(b"message")
+    assert compare_digest(mac.digest(), expected)
+```
+
+### `cryptocore.mac.verification`
+
+```python
+MAX_RECORD_SIZE = 65536
+read_expected_mac(path: str | Path, digest_size: int) -> bytes
+```
+
+Читает UTF-8 (допускается BOM), ровно одну непустую строку: первым токеном
+должен быть полный hex-MAC длиной `digest_size * 2`, остаток имени игнорируется.
+Для HMAC `digest_size=32`, CMAC — 16. Возвращает бинарный тег.
+Пустые строки/внешние пробелы допустимы; несколько записей, неверный hex/длина
+или более 65536 символов — `ValueError`; декодирование — `UnicodeError`,
+файловые ошибки — `OSError`. Имя внутри записи **не выбирает входной файл**.
+Пример: `expected = read_expected_mac("message.hmac", 32)`.
+
+## `cryptocore.kdf` (`.pbkdf2`, `.hkdf`)
+
+```python
+pbkdf2_hmac_sha256(password: str | Binary, salt: Binary,
+                   iterations: int, dklen: int = 32) -> bytes
+derive_key(master_key: Binary, context: str, length: int = 32) -> bytes
+```
+
+PBKDF2 использует собственный HMAC-SHA256 по RFC 8018 §5.2. Пароль-строка
+кодируется UTF-8 без нормализации; бинарные пароль и соль используются точно.
+`iterations` — положительный `int` (не bool). `dklen`/`length` —
+1..`(2**32-1)*32` байт, результат ровно такой длины. Пустые пароль/соль/мастер
+допустимы математически; для новых операций используйте случайную соль >=16
+байт и сильный пароль/случайный мастер. Неподходящие типы, bool — `TypeError`,
+неположительные числа/превышение длины — `ValueError`, нехватка памяти —
+`MemoryError`. Очень большие параметры требуют соответствующих ресурсов.
+
+`derive_key` вычисляет блоки `HMAC(master_key, UTF8(context) || INT32_BE(i))`
+для i с 1. Это счётчиковая схема задания, **не RFC 5869 HKDF**. Разные
+контексты отделяют назначения, одинаковый контекст даёт префиксные ключи.
+`context` должен быть `str` (`TypeError`); ошибки кодировки — `UnicodeError`.
+Пароль и ключи не стираются гарантированно из памяти Python.
+
+```python
+from cryptocore.csprng import generate_random_bytes
+from cryptocore.kdf import pbkdf2_hmac_sha256, derive_key
+salt = generate_random_bytes(16)  # сохранить вместе с числом итераций
+master = pbkdf2_hmac_sha256("example password", salt, 600000, 32)
+aes_key = derive_key(master, "application/encryption", 16)
+mac_key = derive_key(master, "application/authentication", 32)
+```
+
+## `cryptocore.csprng`
+
+```python
+class RandomGenerationError(RuntimeError): ...
+generate_random_bytes(num_bytes: int) -> bytes
+```
+
+Возвращает ровно `num_bytes` байт из `os.urandom`; 0 допустим.
+Не-int/bool — `TypeError`, отрицательное значение — `ValueError`, отказ ОС —
+`RandomGenerationError` с исходной причиной. Чрезмерный размер может вызвать
+`OverflowError` или `MemoryError` из Python/ОС. Пример:
+`key = generate_random_bytes(16)`. Модуль `random` для ключей не используется.
+
+## `cryptocore.file_io`
+
+```python
+iter_chunks(stream: BinaryIO, chunk_size: int = 8192) -> Iterator[bytes]
+read_file(path: str | Path) -> bytes
+write_file(path: str | Path, data: bytes) -> None
+write_file_exclusive(path: str | Path, data: bytes) -> None
+atomic_output(path: str | Path, exclusive: bool = False) -> ContextManager[BinaryIO]
+```
+
+`iter_chunks` читает бинарный поток до `b""`, продолжая после коротких чтений;
+неположительный размер — `ValueError`. `read_file` читает файл целиком.
+`write_file` создаёт/перезаписывает файл сразу: при сбое возможен частичный
+результат. `write_file_exclusive` создаёт только новый файл, при сбое записи
+пытается его удалить. Существующий файл вызывает `FileExistsError`.
+
+`atomic_output` выдаёт временный бинарный поток рядом с результатом; успешный
+выход закрывает и публикует готовый файл через `os.replace` либо hard link
+для `exclusive=True`. При исключении прежний файл сохраняется, временный
+удаляется. Это атомарность видимости, без гарантии fsync/сохранности при
+отключении питания. Все операции могут вызвать `OSError`, не создают
+родительские каталоги. Защита каталогов/прав доступа остаётся у вызывающего.
+
+```python
+from cryptocore.file_io import atomic_output, iter_chunks
+with open("message.bin", "rb") as source:
+    with atomic_output("copy.bin", exclusive=True) as output:
+        for chunk in iter_chunks(source):
+            output.write(chunk)
+```
+
+## `cryptocore.cli`
+
+```python
+main(argv: Sequence[str] | None = None) -> int
+build_encryption_parser() -> argparse.ArgumentParser
+build_digest_parser() -> argparse.ArgumentParser
+build_derive_parser() -> argparse.ArgumentParser
+parse_key(value: str) -> bytes
+parse_iv(value: str) -> bytes
+parse_nonce(value: str) -> bytes
+parse_mac_key(value: str) -> bytes
+parse_aad(value: str) -> bytes
+is_predictable_key(key: bytes) -> bool
+```
+
+`main` запускает шифрование, `dgst` или `derive`, возвращает 0/1 для
+успеха/операционной ошибки. Неверные аргументы/`--help` вызывают
+`SystemExit(2)`/`SystemExit(0)` через argparse; при `argv=None` берёт
+`sys.argv[1:]`. Парсеры возвращают настроенный `ArgumentParser`.
+Весь CLI описан в [USERGUIDE](USERGUIDE.md).
+
+`parse_key`/`parse_iv`/`parse_nonce` требуют ровно 32/32/24 hex-символа;
+`parse_mac_key` и `parse_aad` — чётный hex произвольной длины, включая пустой.
+Возвращают `bytes`, неверное значение — `argparse.ArgumentTypeError`.
+`is_predictable_key` обнаруживает одинаковые/последовательные байты,
+возвращает bool; это эвристика для ключа AES, не измерение энтропии.
+Пример: `assert main(["dgst", "--algorithm", "sha256", "--input", "README.md"]) == 0`.

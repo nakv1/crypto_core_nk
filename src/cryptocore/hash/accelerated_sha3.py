@@ -11,6 +11,7 @@ _ROTATIONS = np.array(_ROTATION_OFFSETS, dtype=np.uint64)
 
 @njit(cache=True, inline="always")
 def _rol(value, shift):
+    """Циклически сдвигает uint64 влево, включая нулевой сдвиг."""
     if shift == 0:
         return value
     return (value << shift) | (value >> (np.uint64(64) - shift))
@@ -18,6 +19,7 @@ def _rol(value, shift):
 
 @njit(cache=True, nogil=True)
 def _absorb(state, data):
+    """Поглощает полные rate-блоки и выполняет Keccak-f[1600]."""
     columns = np.empty(5, dtype=np.uint64)
     differences = np.empty(5, dtype=np.uint64)
     rotated = np.empty(25, dtype=np.uint64)

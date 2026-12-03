@@ -11,6 +11,7 @@ class HMAC:
     name = "hmac-sha256"
 
     def __init__(self, key: bytes, hash_function: str = "sha256") -> None:
+        """Нормализует бинарный ключ и подготавливает состояния ipad/opad."""
         if hash_function != "sha256":
             raise ValueError("HMAC supports only sha256")
         if not isinstance(key, (bytes, bytearray, memoryview)):
