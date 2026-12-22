@@ -45,7 +45,7 @@ def test_invalid_hmac_arguments(extra, tmp_path, capsys):
     with pytest.raises(SystemExit) as error:
         main(["dgst", "--input", str(tmp_path / "missing")] + extra)
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_hmac_input_error_preserves_output(tmp_path, capsys):
@@ -53,7 +53,7 @@ def test_hmac_input_error_preserves_output(tmp_path, capsys):
     output.write_bytes(b"keep")
     assert main(arguments(tmp_path / "missing") + ["--output", str(output)]) == 1
     assert output.read_bytes() == b"keep"
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_hmac_explicit_sha256(tmp_path, capsys):
@@ -107,4 +107,4 @@ def test_partial_mac_read_failure_preserves_output(tmp_path, monkeypatch, capsys
     monkeypatch.setattr("cryptocore.cli.sys.stdin", Stdin())
     assert main(arguments("-") + ["--output", str(output)]) == 1
     assert output.read_bytes() == b"keep existing tag"
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err

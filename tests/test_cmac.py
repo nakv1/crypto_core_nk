@@ -73,7 +73,7 @@ def test_cmac_cli_generate_verify_and_tamper(key, expected, tmp_path, capsys):
     assert main(args + ["--verify", str(tag)]) == 0
     data.write_bytes(MESSAGE + b"x")
     assert main(args + ["--verify", str(tag)]) == 1
-    assert "CMAC verification failed" in capsys.readouterr().err
+    assert "Проверка CMAC не пройдена" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("extra", [

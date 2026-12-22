@@ -108,6 +108,6 @@ def test_input_read_error_after_first_chunk_preserves_output(mode, operation, tm
     monkeypatch.setattr(Path, "open", failed_open)
     assert main(["--algorithm", "aes", "--mode", mode, "--key", KEY, operation,
                  "--input", str(source), "--output", str(target)]) == 1
-    assert "cannot read input file" in capsys.readouterr().err
+    assert "не удалось прочитать входной файл" in capsys.readouterr().err
     assert target.read_bytes() == b"preserve"
     assert list(tmp_path.glob(".cryptocore-*")) == []

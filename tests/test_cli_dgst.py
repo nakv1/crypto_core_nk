@@ -141,7 +141,7 @@ def test_dgst_missing_input_does_not_create_output(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert not output_path.exists()
 
 
@@ -159,7 +159,7 @@ def test_dgst_missing_input_does_not_modify_existing_output(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert output_path.read_bytes() == original_output
 
 
@@ -192,7 +192,7 @@ def test_dgst_read_error_does_not_modify_existing_output(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert "Traceback" not in captured.err
     assert output_path.read_bytes() == original_output
 
@@ -204,7 +204,7 @@ def test_dgst_rejects_directory_as_input(algorithm, tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
 
 
 @pytest.mark.parametrize("algorithm", ["sha256", "sha3-256"])
@@ -218,7 +218,7 @@ def test_dgst_reports_output_write_error(algorithm, tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert not output_path.exists()
 
 
@@ -242,7 +242,7 @@ def test_dgst_rejects_encryption_arguments(foreign_arguments, tmp_path, capsys):
         main(arguments)
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_dgst_rejects_unknown_algorithm(tmp_path, capsys):
@@ -253,7 +253,7 @@ def test_dgst_rejects_unknown_algorithm(tmp_path, capsys):
         main(dgst_arguments("unknown", input_path))
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_dgst_requires_input(capsys):

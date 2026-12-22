@@ -25,7 +25,7 @@ FIXED_IV = bytes.fromhex("101112131415161718191a1b1c1d1e1f")
 GENERATED_KEY = bytes.fromhex("00112233445566778899aabbccddeeff")
 SAFE_KEY = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
 PREDICTABLE_KEY = bytes(range(16))
-GENERATED_KEY_LINE = f"[INFO] Generated random key: {GENERATED_KEY.hex()}\n"
+GENERATED_KEY_LINE = f"[INFO] Сгенерирован случайный ключ: {GENERATED_KEY.hex()}\n"
 
 
 def cli_arguments(mode, operation, input_path, output_path=None, key=None, iv=None):
@@ -76,7 +76,7 @@ def test_generated_key_encrypts_iv_mode_and_matches_explicit_key(
     assert generated_mock.call_args_list == [call(16), call(16)]
     assert generated_capture.out == GENERATED_KEY_LINE
     assert re.fullmatch(
-        r"\[INFO\] Generated random key: [0-9a-f]{32}\n",
+        r"\[INFO\] Сгенерирован случайный ключ: [0-9a-f]{32}\n",
         generated_capture.out,
     )
     assert generated_capture.err == ""
@@ -124,7 +124,7 @@ def test_generated_key_encrypts_ecb_and_matches_explicit_key(
     assert generated_mock.call_args_list == [call(16)]
     assert generated_capture.out == GENERATED_KEY_LINE
     assert re.fullmatch(
-        r"\[INFO\] Generated random key: [0-9a-f]{32}\n",
+        r"\[INFO\] Сгенерирован случайный ключ: [0-9a-f]{32}\n",
         generated_capture.out,
     )
     assert generated_capture.err == ""
@@ -164,7 +164,7 @@ def test_generated_key_round_trip(mode, tmp_path, monkeypatch, capsys):
     )
     encrypt_capture = capsys.readouterr()
     match = re.fullmatch(
-        r"\[INFO\] Generated random key: ([0-9a-f]{32})\n",
+        r"\[INFO\] Сгенерирован случайный ключ: ([0-9a-f]{32})\n",
         encrypt_capture.out,
     )
 
@@ -212,7 +212,7 @@ def test_generated_key_is_not_printed_for_missing_input(
     assert result == 1
     assert generator.call_args_list == []
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
 
 
 def test_generated_key_is_not_printed_for_automatic_output_conflict(
@@ -231,7 +231,7 @@ def test_generated_key_is_not_printed_for_automatic_output_conflict(
     assert result == 1
     assert generator.call_args_list == []
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert output_path.read_bytes() == original_output
 
 
@@ -253,7 +253,7 @@ def test_generated_key_is_not_printed_when_iv_generation_fails(
     assert result == 1
     assert generator.call_args_list == [call(16)]
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert not output_path.exists()
 
 
@@ -279,7 +279,7 @@ def test_cli_reports_generated_key_failure_without_changing_output(
     expected_calls = [call(16)] if mode == "ecb" else [call(16), call(16)]
     assert generator.call_args_list == expected_calls
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert "Traceback" not in captured.err
     if existing_output:
         assert output_path.read_bytes() == original_output
@@ -335,7 +335,7 @@ def test_cli_warns_once_for_predictable_user_key(
     assert result == 0
     assert generator.call_args_list == []
     assert captured.out == ""
-    assert captured.err == "warning: key looks predictable\n"
+    assert captured.err == "предупреждение: ключ выглядит предсказуемым\n"
 
 
 @pytest.mark.parametrize(
@@ -388,7 +388,7 @@ def test_cli_warns_for_predictable_key_during_decrypt(
     assert result == 0
     assert generator.call_args_list == []
     assert captured.out == ""
-    assert captured.err == "warning: key looks predictable\n"
+    assert captured.err == "предупреждение: ключ выглядит предсказуемым\n"
     assert output_path.read_bytes() == data
 
 
@@ -406,7 +406,7 @@ def test_generated_predictable_key_does_not_produce_warning(
     assert result == 0
     assert generator.call_args_list == [call(16)]
     assert captured.out == (
-        f"[INFO] Generated random key: {PREDICTABLE_KEY.hex()}\n"
+        f"[INFO] Сгенерирован случайный ключ: {PREDICTABLE_KEY.hex()}\n"
     )
     assert captured.err == ""
 
@@ -425,7 +425,7 @@ def test_generated_key_remains_printed_when_output_write_fails(
     assert result == 1
     assert generator.call_args_list == [call(16)]
     assert captured.out == GENERATED_KEY_LINE
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert not output_path.exists()
 @pytest.mark.parametrize("mode", [*ALL_MODES, "gcm"])
 @pytest.mark.parametrize("key_size", [128, 256])
@@ -473,7 +473,7 @@ def test_mismatched_key_size_preserves_output(key_size, key_length, operation, m
         main(cli_arguments(mode, operation, tmp_path / "missing", output, key=bytes(key_length)) +
              ["--key-size", str(key_size)])
     assert error.value.code == 2
-    assert "does not match" in capsys.readouterr().err
+    assert "длина --key не соответствует --key-size" in capsys.readouterr().err
     assert generator.call_args_list == []
     assert output.read_bytes() == b"keep existing result"
 

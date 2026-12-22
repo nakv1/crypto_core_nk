@@ -257,7 +257,7 @@ def test_cli_reports_iv_generation_error_without_creating_output(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert "Traceback" not in captured.err
     assert explicit_output_path.read_bytes() == original_output
     assert not automatic_output_path.exists()
@@ -288,8 +288,8 @@ def test_cli_decrypt_without_iv_rejects_short_input_without_changing_output(
     assert existing_result == 1
     assert missing_error.out == ""
     assert existing_error.out == ""
-    assert missing_error.err.startswith("error:")
-    assert existing_error.err.startswith("error:")
+    assert missing_error.err.startswith("ошибка:")
+    assert existing_error.err.startswith("ошибка:")
     assert "IV" in missing_error.err
     assert str(input_path) in missing_error.err
     assert not missing_output_path.exists()
@@ -306,7 +306,7 @@ def test_cli_cbc_decrypt_rejects_header_without_ciphertext(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error: ciphertext length")
+    assert captured.err.startswith("ошибка: длина шифротекста")
     assert not output_path.exists()
 
 
@@ -344,7 +344,7 @@ def test_cli_cbc_decrypt_rejects_empty_ciphertext_with_explicit_iv(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error: ciphertext length")
+    assert captured.err.startswith("ошибка: длина шифротекста")
     assert not output_path.exists()
 
 
@@ -385,7 +385,7 @@ def test_cli_cbc_decrypt_rejects_invalid_ciphertext_length_without_overwrite(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error: ciphertext length")
+    assert captured.err.startswith("ошибка: длина шифротекста")
     assert output_path.read_bytes() == original_output
 
 
@@ -404,7 +404,7 @@ def test_cli_cbc_decrypt_reports_deterministic_invalid_padding(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err == "error: invalid padding (wrong key or corrupted data)\n"
+    assert captured.err == "ошибка: неверное дополнение PKCS#7 (неверный ключ или повреждённые данные)\n"
     assert output_path.read_bytes() == original_output
 
 
@@ -432,7 +432,7 @@ def test_cli_rejects_invalid_iv(iv, tmp_path, capsys):
         )
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
     assert not output_path.exists()
 
 
@@ -459,7 +459,7 @@ def test_cli_rejects_iv_during_encryption(mode, tmp_path, monkeypatch, capsys):
         )
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
     assert not output_path.exists()
 
 
@@ -479,7 +479,7 @@ def test_cli_rejects_iv_for_ecb(operation, tmp_path, capsys):
         )
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
     assert not output_path.exists()
 
 
@@ -492,4 +492,4 @@ def test_cli_rejects_unknown_mode(tmp_path, capsys):
         )
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err

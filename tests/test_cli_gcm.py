@@ -76,7 +76,7 @@ def test_failure_preserves_destination_and_never_decrypts(tamper, existing, tmp_
     assert main(arguments(source, output, "--decrypt", extra)) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "Authentication failed" in captured.err
+    assert "Проверка подлинности не пройдена" in captured.err
     if existing:
         assert output.read_bytes() == b"original"
     else:
@@ -209,10 +209,10 @@ def test_real_cli_authentication_failure_exit_code(tmp_path):
     source, output = tmp_path / "cipher", tmp_path / "out"
     source.write_bytes(GCM(KEY).encrypt(b"secret", AAD))
     result = subprocess.run([sys.executable, "-m", "cryptocore", *arguments(source, output, "--decrypt")],
-                            capture_output=True, check=False)
+                            capture_output=True, text=True, check=False)
     assert result.returncode == 1
-    assert result.stdout == b""
-    assert b"Authentication failed" in result.stderr
+    assert result.stdout == ""
+    assert "Проверка подлинности не пройдена" in result.stderr
     assert not output.exists()
 
 

@@ -45,7 +45,7 @@ def test_cli_rejects_invalid_key(key, tmp_path, capsys):
         main(cli_arguments("--encrypt", tmp_path / "in.bin", tmp_path / "out.bin", key))
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_cli_rejects_conflicting_operations(tmp_path, capsys):
@@ -56,7 +56,7 @@ def test_cli_rejects_conflicting_operations(tmp_path, capsys):
         main(arguments)
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_cli_rejects_missing_required_argument(capsys):
@@ -64,7 +64,7 @@ def test_cli_rejects_missing_required_argument(capsys):
         main(["--algorithm", "aes"])
 
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_cli_reports_missing_input_file(tmp_path, capsys):
@@ -75,7 +75,7 @@ def test_cli_reports_missing_input_file(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err == f"error: input file not found: {tmp_path / 'missing.bin'}\n"
+    assert captured.err == f"ошибка: входной файл не найден: {tmp_path / 'missing.bin'}\n"
     assert not output_path.exists()
 
 
@@ -89,7 +89,7 @@ def test_cli_reports_output_write_error(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err == f"error: output directory does not exist: {output_path}\n"
+    assert captured.err == f"ошибка: выходной каталог не существует: {output_path}\n"
     assert not output_path.exists()
 
 
@@ -106,7 +106,7 @@ def test_cli_rejects_invalid_ciphertext_length_without_output(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error: ciphertext length")
+    assert captured.err.startswith("ошибка: длина шифротекста")
     assert not output_path.exists()
 
 
@@ -121,7 +121,7 @@ def test_cli_rejects_invalid_padding_without_output(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err == "error: invalid padding (wrong key or corrupted data)\n"
+    assert captured.err == "ошибка: неверное дополнение PKCS#7 (неверный ключ или повреждённые данные)\n"
     assert not output_path.exists()
 
 
@@ -137,7 +137,7 @@ def test_cli_does_not_modify_existing_output_on_crypto_error(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error: ciphertext length")
+    assert captured.err.startswith("ошибка: длина шифротекста")
     assert output_path.read_bytes() == original_output
 
 
@@ -246,7 +246,7 @@ def test_cli_rejects_existing_automatic_output_without_numbering(tmp_path, capsy
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert output_path.read_bytes() == original_output
     assert not numbered_path.exists()
 
@@ -261,7 +261,7 @@ def test_cli_does_not_create_automatic_output_on_crypto_error(tmp_path, capsys):
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err.startswith("error:")
+    assert captured.err.startswith("ошибка:")
     assert not output_path.exists()
 
 
@@ -286,7 +286,7 @@ def test_cli_preserves_file_created_during_automatic_output_race(
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert output_path.read_bytes() == raced_output
 
 
@@ -307,5 +307,5 @@ def test_cli_reports_automatic_output_write_error(tmp_path, monkeypatch, capsys)
     captured = capsys.readouterr()
     assert result == 1
     assert captured.out == ""
-    assert captured.err == f"error: cannot write output file: {output_path}\n"
+    assert captured.err == f"ошибка: не удалось записать выходной файл: {output_path}\n"
     assert not output_path.exists()

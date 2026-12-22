@@ -50,7 +50,7 @@ def test_cli_read_failures_preserve_output(tmp_path, monkeypatch, capsys, operat
         monkeypatch.setattr(Path, "open", fail)
         arguments = ["dgst", "--algorithm", "sha256"]
     assert cli.main([*arguments, "--input", str(source), "--output", str(target)]) == 1
-    assert capsys.readouterr().err.startswith("error:")
+    assert capsys.readouterr().err.startswith("ошибка:")
     monkeypatch.undo()
     assert target.read_bytes() == b"preserve"
 
@@ -69,7 +69,7 @@ def test_cli_write_failures(tmp_path, monkeypatch, capsys, operation, exception)
     arguments = (["dgst", "--algorithm", "sha256"] if operation == "dgst" else
                  ["--algorithm", "aes", "--mode", "ecb", "--encrypt", "--key", "ab" * 16])
     assert cli.main([*arguments, "--input", str(source), "--output", str(target)]) == 1
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
     assert target.read_bytes() == b"preserve"
 
 
@@ -200,6 +200,6 @@ def test_documented_demo(capsys):
     specification.loader.exec_module(demo)
     assert demo.main() == 0
     output = capsys.readouterr().out
-    assert "Modified ciphertext rejected" in output
-    assert "Modified message rejected" in output
-    assert "Wrong AAD rejected" in output
+    assert "Изменённый шифротекст отклонён" in output
+    assert "HMAC обнаружил изменение сообщения" in output
+    assert "Неверный AAD отклонён" in output

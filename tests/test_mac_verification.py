@@ -33,8 +33,8 @@ def test_generate_then_verify(change, tmp_path, capsys):
     before = tag.read_bytes()
     assert main(command) == (0 if change is None else 1)
     captured = capsys.readouterr()
-    assert ("[OK] HMAC verification successful" in captured.out) == (change is None)
-    assert ("[ERROR] HMAC verification failed" in captured.err) == (change is not None)
+    assert ("[OK] Проверка HMAC успешна" in captured.out) == (change is None)
+    assert ("[ERROR] Проверка HMAC не пройдена" in captured.err) == (change is not None)
     assert tag.read_bytes() == before
 
 
@@ -61,7 +61,7 @@ def test_malformed_expected_file(record, tmp_path, capsys):
     path.write_bytes(record)
     assert main(args(data) + ["--verify", str(path)]) == 1
     captured = capsys.readouterr()
-    assert "error:" in captured.err
+    assert "ошибка:" in captured.err
     assert captured.out == ""
     assert path.read_bytes() == record
 
@@ -70,7 +70,7 @@ def test_missing_expected_file(tmp_path, capsys):
     data = tmp_path / "input"
     data.write_bytes(b"abc")
     assert main(args(data) + ["--verify", str(tmp_path / "missing")]) == 1
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", [
@@ -81,7 +81,7 @@ def test_invalid_verification_arguments(command, capsys):
     with pytest.raises(SystemExit) as error:
         main(command)
     assert error.value.code == 2
-    assert "error:" in capsys.readouterr().err
+    assert "ошибка:" in capsys.readouterr().err
 
 
 def test_real_cli_exit_codes(tmp_path):
@@ -92,8 +92,8 @@ def test_real_cli_exit_codes(tmp_path):
     command = [sys.executable, "-m", "cryptocore"] + args(data) + ["--verify", str(tag)]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.returncode == 0
-    assert "verification successful" in result.stdout
+    assert "успешна" in result.stdout
     data.write_bytes(b"abd")
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.returncode == 1
-    assert "verification failed" in result.stderr
+    assert "не пройдена" in result.stderr
