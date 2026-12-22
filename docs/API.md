@@ -10,7 +10,7 @@ Python 3.10+. Установка: `python -m pip install -e .`, ускорени
 
 ```mermaid
 flowchart TD
-    CLI[cli / __main__] --> Files[file_io / aead.files]
+    CLI[cli / __main__] --> Files[file_io / aead.files / aead.etm_files]
     CLI --> Modes[modes]
     CLI --> Hash[hash]
     CLI --> MAC[mac]
@@ -128,6 +128,29 @@ for mode in (cbc, cfb, ofb, ctr):
     assert mode.decrypt(key, iv, mode.encrypt(key, iv, b"example")) == b"example"
 ```
 
+## `cryptocore.modes.streaming`
+
+```python
+CipherStream(mode: str, key: bytes, iv: bytes | None = None, *, decrypt: bool = False)
+CipherStream.update(data: bytes) -> bytes
+CipherStream.finalize() -> bytes
+transform_stream(source: BinaryIO, output: BinaryIO, mode: str, key: bytes,
+                 iv: bytes | None = None, *, decrypt: bool = False) -> None
+class InputReadError(OSError): ...
+```
+
+Режимы — `ecb`, `cbc`, `cfb`, `ofb`, `ctr`; ключ 16/32 байта. ECB требует
+`iv=None`, остальные — IV 16 байт. `update` сохраняет цепочку или счётчик
+между вызовами и удерживает не более 31 байта. PKCS#7 применяется/проверяется
+один раз в `finalize`; декодирование ECB/CBC удерживает последний блок.
+Методы после финализации вызывают `ValueError`. Неверные режим/ключ/IV,
+длина ciphertext и padding вызывают те же ошибки, что обычные AES-режимы.
+Небинарный `update` — `TypeError`. `transform_stream` читает порциями до
+8192 байт, не добавляет IV в поток и не закрывает переданные потоки.
+Ошибки чтения оборачиваются в `InputReadError`, записи — `OSError`.
+Для публикации результата используйте `atomic_output`; обычные режимы
+по-прежнему не аутентифицируют данные.
+
 ## `cryptocore.aead` и `cryptocore.modes.gcm`
 
 Для аннотаций ниже `Binary = bytes | bytearray | memoryview`,
@@ -156,6 +179,10 @@ decrypt(key: bytes, nonce: bytes, data: bytes, aad: AAD = b"") -> bytes
 `decrypt` читает nonce из пакета. При явном nonce экземпляр использует его
 длину и требует совпадения заголовка. **Не шифруйте повторно с одним nonce
 и ключом**; явный nonce предназначен для тестовых векторов/совместимости.
+Повторная попытка `encrypt` на одном экземпляре с явным nonce вызывает
+`ValueError`, включая случай ошибки первой попытки. `decrypt` можно вызывать
+повторно. Проверка не ведёт общий реестр nonce между экземплярами/процессами;
+объекты предназначены для последовательного использования.
 
 Функции `encrypt`/`decrypt` принимают nonce отдельно: результат/вход —
 `ciphertext || tag[16]`. Непустой nonce может иметь длину, отличную от 12;
@@ -258,6 +285,7 @@ decrypt_file(key, "message.gcm", "restored.bin", b"type=demo")
 EncryptThenMAC(key_material: Binary)
 EncryptThenMAC.encrypt(plaintext: bytes, aad: AAD = b"") -> bytes
 EncryptThenMAC.decrypt(packet: bytes, aad: AAD = b"") -> bytes
+derive_key_material(master_key: bytes) -> bytes
 ```
 
 Материал — 48 байт для AES-128-CTR или 64 для AES-256-CTR: первые 16/32
@@ -268,8 +296,12 @@ AES-ключ, IV, ciphertext, AAD и две 64-битные длины в бай
 приведена в [README](../README.md#encrypt-then-mac).
 `decrypt` проверяет MAC до CTR; короткий пакет или подмена —
 `AuthenticationError`. AAD длиной >=2^64 — `ValueError`, ошибка CSPRNG —
-`RandomGenerationError`. Сообщение/пакет целиком в памяти; потокового файлового
-EtM и команды CLI EtM нет. Пример разделения ключей:
+`RandomGenerationError`. Методы класса работают с сообщением в памяти.
+`derive_key_material` принимает мастер-ключ 16/32 байта и возвращает 48/64
+байта для конструктора: `derive_key(master, "CryptoCore/EtM/encryption", len(master))`
+и `derive_key(master, "CryptoCore/EtM/authentication", 32)`, соединённые в
+этом порядке. Небинарный мастер — `TypeError`, неверная длина — `ValueError`.
+CLI `--mode etm` использует именно этот вывод ключей. Пример разделения ключей:
 
 ```python
 from cryptocore.aead.etm import EncryptThenMAC
@@ -281,6 +313,22 @@ cipher = EncryptThenMAC(derive_key(master, "demo/encryption", 16)
 packet = cipher.encrypt(b"message", b"header")
 assert cipher.decrypt(packet, b"header") == b"message"
 ```
+
+## `cryptocore.aead.etm_files`
+
+```python
+encrypt_file(key_material: bytes, input_path: str | Path, output_path: str | Path,
+             aad: AAD = b"", *, exclusive: bool = False) -> None
+decrypt_file(key_material: bytes, input_path: str | Path, output_path: str | Path,
+             aad: AAD = b"", *, exclusive: bool = False) -> None
+```
+
+Используют тот же материал 48/64 байта и тот же пакет `IV[16] || C || HMAC[32]`,
+что `EncryptThenMAC`. Файлы и AAD читаются частями. Проверяемый ciphertext
+сохраняется во временный поток; plaintext создаётся только после проверки
+полного MAC и вычисляется из сохранённой копии. Результат публикуется атомарно.
+Ошибки аутентификации — `AuthenticationError`, ключей/AAD — как у EtM,
+файловой системы — `OSError`. Нужен временный диск под ciphertext/результат.
 
 ## `cryptocore.hash` (`.sha256`, `.sha3_256`)
 
@@ -421,6 +469,7 @@ generate_random_bytes(num_bytes: int) -> bytes
 ```python
 iter_chunks(stream: BinaryIO, chunk_size: int = 8192) -> Iterator[bytes]
 read_file(path: str | Path) -> bytes
+read_exact(stream: BinaryIO, size: int) -> bytes
 write_file(path: str | Path, data: bytes) -> None
 write_file_exclusive(path: str | Path, data: bytes) -> None
 atomic_output(path: str | Path, exclusive: bool = False) -> ContextManager[BinaryIO]
@@ -428,14 +477,16 @@ atomic_output(path: str | Path, exclusive: bool = False) -> ContextManager[Binar
 
 `iter_chunks` читает бинарный поток до `b""`, продолжая после коротких чтений;
 неположительный размер — `ValueError`. `read_file` читает файл целиком.
-`write_file` создаёт/перезаписывает файл сразу: при сбое возможен частичный
-результат. `write_file_exclusive` создаёт только новый файл, при сбое записи
-пытается его удалить. Существующий файл вызывает `FileExistsError`.
+`read_exact` читает до заданного числа байт, продолжая короткие чтения до EOF;
+отрицательный размер — `ValueError`. `write_file` и `write_file_exclusive`
+публикуют результат атомарно через `atomic_output`; при ошибке прежний файл
+сохраняется. Exclusive допускает только новый путь (`FileExistsError` при конфликте).
 
 `atomic_output` выдаёт временный бинарный поток рядом с результатом; успешный
 выход закрывает и публикует готовый файл через `os.replace` либо hard link
-для `exclusive=True`. При исключении прежний файл сохраняется, временный
-удаляется. Это атомарность видимости, без гарантии fsync/сохранности при
+для `exclusive=True`. При ошибке до публикации прежний файл сохраняется,
+временный удаляется по возможности. Ошибка очистки после успешной публикации
+не отменяет уже опубликованный результат. Это атомарность видимости, без гарантии fsync/сохранности при
 отключении питания. Все операции могут вызвать `OSError`, не создают
 родительские каталоги. Защита каталогов/прав доступа остаётся у вызывающего.
 

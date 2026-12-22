@@ -1,9 +1,10 @@
 import io
+import os
 from pathlib import Path
 
 import pytest
 
-from cryptocore.file_io import iter_chunks, write_file_exclusive
+from cryptocore.file_io import iter_chunks, read_exact, write_file, write_file_exclusive
 
 
 @pytest.mark.parametrize(
@@ -68,11 +69,11 @@ def test_write_file_exclusive_does_not_modify_existing_file(tmp_path):
 
 def test_write_file_exclusive_removes_file_after_write_error(tmp_path, monkeypatch):
     output_path = tmp_path / "output.bin"
-    original_open = Path.open
+    original_fdopen = os.fdopen
 
     class FailingOutput:
-        def __init__(self, path):
-            self.file = original_open(path, "xb")
+        def __init__(self, descriptor, mode):
+            self.file = original_fdopen(descriptor, mode)
 
         def __enter__(self):
             return self
@@ -84,14 +85,48 @@ def test_write_file_exclusive_removes_file_after_write_error(tmp_path, monkeypat
             self.file.write(data[:1])
             raise OSError("simulated write error")
 
-    def failing_open(path, mode):
-        assert path == output_path
-        assert mode == "xb"
-        return FailingOutput(path)
-
-    monkeypatch.setattr(Path, "open", failing_open)
+    monkeypatch.setattr(os, "fdopen", FailingOutput)
 
     with pytest.raises(OSError, match="simulated write error"):
         write_file_exclusive(output_path, b"partial data")
 
     assert not output_path.exists()
+
+
+@pytest.mark.parametrize("exclusive", [False, True])
+def test_atomic_writer_preserves_result_after_partial_write(tmp_path, monkeypatch, exclusive):
+    target = tmp_path / "result"
+    if not exclusive:
+        target.write_bytes(b"original")
+    original_fdopen = os.fdopen
+    class FailedWrite:
+        def __init__(self, descriptor, mode):
+            self.stream = original_fdopen(descriptor, mode)
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.stream.close()
+        def write(self, data):
+            self.stream.write(data[:1])
+            assert target.read_bytes() == b"original" if not exclusive else not target.exists()
+            raise OSError("disk full after partial write")
+    monkeypatch.setattr(os, "fdopen", FailedWrite)
+    operation = write_file_exclusive if exclusive else write_file
+    with pytest.raises(OSError, match="disk full"):
+        operation(target, b"replacement")
+    if exclusive:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b"original"
+    assert list(tmp_path.glob(".cryptocore-*")) == []
+
+
+def test_read_exact_handles_short_reads_and_eof():
+    class ShortReads(io.BytesIO):
+        def read(self, size):
+            return super().read(min(1, size))
+    assert read_exact(ShortReads(b"header"), 6) == b"header"
+    assert read_exact(ShortReads(b"abc"), 6) == b"abc"
+    assert read_exact(ShortReads(b"abc"), 0) == b""
+    with pytest.raises(ValueError):
+        read_exact(io.BytesIO(), -1)

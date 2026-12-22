@@ -206,9 +206,15 @@ class GCM:
         self._key = bytes(key)
         self._fixed_nonce = None if nonce is None else bytes(nonce)
         self.nonce = self._fixed_nonce
+        self._fixed_nonce_used = False
 
     def encrypt(self, plaintext: bytes, aad=b"") -> bytes:
         """Возвращает nonce || ciphertext || tag, генерируя nonce по умолчанию."""
+        if self._fixed_nonce is not None:
+            if self._fixed_nonce_used:
+                raise ValueError("a fixed GCM nonce can only be used for one encryption")
+            # Попытка считается использованием даже при последующей ошибке AAD/I/O.
+            self._fixed_nonce_used = True
         self.nonce = (self._fixed_nonce if self._fixed_nonce is not None
                       else csprng.generate_random_bytes(12))
         return self.nonce + encrypt(self._key, self.nonce, plaintext, aad)

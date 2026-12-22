@@ -25,25 +25,28 @@ def read_file(path: str | Path) -> bytes:
 
 
 def write_file(path: str | Path, data: bytes) -> None:
-    """Запись байтов в файл."""
-    with Path(path).open("wb") as output_file:
+    """Атомарная запись байтов с сохранением прежнего файла при ошибке."""
+    with atomic_output(path) as output_file:
         output_file.write(data)
 
 
 def write_file_exclusive(path: str | Path, data: bytes) -> None:
-    """Запись байтов только в новый файл с удалением при сбое записи."""
-    output_path = Path(path)
-    output_file = output_path.open("xb")
+    """Атомарная публикация байтов только по свободному пути."""
+    with atomic_output(path, exclusive=True) as output_file:
+        output_file.write(data)
 
-    try:
-        with output_file:
-            output_file.write(data)
-    except Exception:
-        try:
-            output_path.unlink()
-        except OSError:
-            pass
-        raise
+
+def read_exact(stream, size: int) -> bytes:
+    """Читает до size байт заголовка, продолжая короткие чтения до EOF."""
+    if size < 0:
+        raise ValueError("size must not be negative")
+    result = bytearray()
+    while len(result) < size:
+        part = stream.read(size - len(result))
+        if not part:
+            break
+        result.extend(part)
+    return bytes(result)
 
 
 @contextmanager
@@ -55,6 +58,7 @@ def atomic_output(path: str | Path, exclusive: bool = False):
     """
     path = Path(path)
     descriptor, temporary = tempfile.mkstemp(prefix=".cryptocore-", dir=path.parent)
+    failed = False
     try:
         with os.fdopen(descriptor, "wb") as output:
             yield output
@@ -62,5 +66,12 @@ def atomic_output(path: str | Path, exclusive: bool = False):
             os.link(temporary, path)
         else:
             os.replace(temporary, path)
+    except BaseException:
+        failed = True
+        raise
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        try:
+            Path(temporary).unlink(missing_ok=True)
+        except OSError:
+            if not failed:
+                raise

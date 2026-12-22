@@ -44,7 +44,7 @@ def test_cli_read_failures_preserve_output(tmp_path, monkeypatch, capsys, operat
         raise exception("simulated read failure")
 
     if operation == "encrypt":
-        monkeypatch.setattr("cryptocore.cli.read_file", fail)
+        monkeypatch.setattr(Path, "open", fail)
         arguments = ["--algorithm", "aes", "--mode", "cbc", "--encrypt"]
     else:
         monkeypatch.setattr(Path, "open", fail)
@@ -65,7 +65,7 @@ def test_cli_write_failures(tmp_path, monkeypatch, capsys, operation, exception)
     def fail(*_args):
         raise exception("simulated write failure")
 
-    monkeypatch.setattr("cryptocore.cli.write_file", fail)
+    monkeypatch.setattr(file_io.os, "replace", fail)
     arguments = (["dgst", "--algorithm", "sha256"] if operation == "dgst" else
                  ["--algorithm", "aes", "--mode", "ecb", "--encrypt", "--key", "ab" * 16])
     assert cli.main([*arguments, "--input", str(source), "--output", str(target)]) == 1
@@ -110,7 +110,11 @@ def test_exclusive_write_retains_original_exception_if_cleanup_fails(tmp_path, m
     def fail_unlink(*_args, **_kwargs):
         raise PermissionError("cleanup denied")
 
-    monkeypatch.setattr(Path, "open", lambda *args: FailedWrite())
+    original_fdopen = file_io.os.fdopen
+    def failed_output(descriptor, *args):
+        original_fdopen(descriptor, *args).close()
+        return FailedWrite()
+    monkeypatch.setattr(file_io.os, "fdopen", failed_output)
     monkeypatch.setattr(Path, "unlink", fail_unlink)
     with pytest.raises(OSError, match="disk full"):
         file_io.write_file_exclusive(target, b"data")

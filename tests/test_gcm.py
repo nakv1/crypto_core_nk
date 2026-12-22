@@ -174,3 +174,20 @@ def test_nist_aes256_examples(length, aad, tag):
     expected = ciphertext[:length] + bytes.fromhex(tag)
     assert gcm.encrypt(KEY * 2, NONCE, PLAINTEXT[:length], aad) == expected
     assert gcm.decrypt(KEY * 2, NONCE, expected, aad) == PLAINTEXT[:length]
+@pytest.mark.parametrize("key", [KEY, KEY * 2])
+@pytest.mark.parametrize("nonce", [NONCE, b"short nonce"])
+def test_fixed_nonce_is_single_use_even_after_decryption(key, nonce):
+    cipher = gcm.GCM(key, nonce)
+    packet = cipher.encrypt(b"first", AAD)
+    assert cipher.decrypt(packet, AAD) == b"first"
+    assert cipher.decrypt(packet, AAD) == b"first"
+    with pytest.raises(ValueError, match="one encryption"):
+        cipher.encrypt(b"second", AAD)
+
+
+def test_fixed_nonce_is_consumed_on_failed_encryption():
+    cipher = gcm.GCM(KEY, NONCE)
+    with pytest.raises(TypeError):
+        cipher.encrypt(b"message", ["invalid AAD"])
+    with pytest.raises(ValueError, match="one encryption"):
+        cipher.encrypt(b"message")

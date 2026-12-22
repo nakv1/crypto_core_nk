@@ -1,4 +1,4 @@
-"""Исполняемая демонстрация CLI: KDF, GCM, HMAC и отказы при подмене."""
+"""Исполняемая демонстрация CLI: KDF, GCM, EtM, HMAC и отказы при подмене."""
 
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -71,6 +71,24 @@ def main() -> int:
         if absent.exists():
             raise RuntimeError("wrong AAD created plaintext output")
         print("[OK] Wrong AAD rejected; no plaintext output")
+
+        etm_master = derive_key(master, "demo/etm-master", 32).hex()
+        etm_base = ["--algorithm", "aes", "--mode", "etm", "--key", etm_master,
+                    "--aad", b"demo-v1".hex()]
+        etm_file = root / "message.etm"
+        _run([*etm_base, "--encrypt", "--input", str(source), "--output", str(etm_file)])
+        _run([*etm_base, "--decrypt", "--input", str(etm_file), "--output", str(restored)])
+        if restored.read_bytes() != message:
+            raise RuntimeError("EtM round trip mismatch")
+        changed = bytearray(etm_file.read_bytes())
+        changed[16] ^= 1
+        etm_file.write_bytes(changed)
+        restored.write_bytes(sentinel)
+        _run([*etm_base, "--decrypt", "--input", str(etm_file),
+              "--output", str(restored)], expected=1)
+        if restored.read_bytes() != sentinel:
+            raise RuntimeError("EtM authentication failure changed existing output")
+        print("[OK] AES-256 EtM CLI recovery and tamper rejection; existing output preserved")
 
         source.write_bytes(message[:-1] + bytes([message[-1] ^ 1]))
         _run([*mac, "--verify", str(mac_path)], expected=1)

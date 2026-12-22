@@ -9,42 +9,22 @@ from secrets import compare_digest
 
 from cryptocore import csprng
 from cryptocore.aead import AuthenticationError
+from cryptocore.aead.etm import derive_key_material
+from cryptocore.aead.etm_files import decrypt_file as decrypt_etm_file
+from cryptocore.aead.etm_files import encrypt_file as encrypt_etm_file
 from cryptocore.aead.files import decrypt_file as decrypt_gcm_file
 from cryptocore.aead.files import encrypt_file as encrypt_gcm_file
-from cryptocore.file_io import atomic_output, iter_chunks, read_file, write_file, write_file_exclusive
+from cryptocore.file_io import atomic_output, iter_chunks, read_exact, read_file, write_file
 from cryptocore.hash import SHA256, SHA3_256
 from cryptocore.kdf import pbkdf2_hmac_sha256
 from cryptocore.kdf._validation import MAX_KEY_BYTES
 from cryptocore.mac import CMAC, HMAC
 from cryptocore.mac.verification import read_expected_mac
 from cryptocore.modes.cbc import CiphertextLengthError as CbcCiphertextLengthError
-from cryptocore.modes.cbc import decrypt as decrypt_cbc
-from cryptocore.modes.cbc import encrypt as encrypt_cbc
-from cryptocore.modes.cfb import decrypt as decrypt_cfb
-from cryptocore.modes.cfb import encrypt as encrypt_cfb
-from cryptocore.modes.ctr import decrypt as decrypt_ctr
-from cryptocore.modes.ctr import encrypt as encrypt_ctr
 from cryptocore.modes.ecb import CiphertextLengthError as EcbCiphertextLengthError
-from cryptocore.modes.ecb import decrypt as decrypt_ecb
-from cryptocore.modes.ecb import encrypt as encrypt_ecb
-from cryptocore.modes.ofb import decrypt as decrypt_ofb
-from cryptocore.modes.ofb import encrypt as encrypt_ofb
 from cryptocore.padding import PaddingError
+from cryptocore.modes.streaming import InputReadError, transform_stream
 
-
-MODE_ENCRYPTORS = {
-    "cbc": encrypt_cbc,
-    "cfb": encrypt_cfb,
-    "ofb": encrypt_ofb,
-    "ctr": encrypt_ctr,
-}
-
-MODE_DECRYPTORS = {
-    "cbc": decrypt_cbc,
-    "cfb": decrypt_cfb,
-    "ofb": decrypt_ofb,
-    "ctr": decrypt_ctr,
-}
 
 HASH_ALGORITHMS = {
     "sha256": SHA256,
@@ -116,7 +96,7 @@ def build_encryption_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--algorithm", choices=["aes"], required=True)
     parser.add_argument(
-        "--mode", choices=["ecb", "cbc", "cfb", "ofb", "ctr", "gcm"], required=True
+        "--mode", choices=["ecb", "cbc", "cfb", "ofb", "ctr", "gcm", "etm"], required=True
     )
 
     operation = parser.add_mutually_exclusive_group(required=True)
@@ -132,8 +112,8 @@ def build_encryption_parser() -> argparse.ArgumentParser:
     initialization.add_argument("--iv", help="IV for decryption; GCM alias for --nonce")
     initialization.add_argument("--nonce", type=parse_nonce, help="12-byte GCM nonce for decryption")
     associated = parser.add_mutually_exclusive_group()
-    associated.add_argument("--aad", type=parse_aad, help="GCM associated data in hexadecimal")
-    associated.add_argument("--aad-file", help="read binary GCM associated data in chunks")
+    associated.add_argument("--aad", type=parse_aad, help="GCM/EtM associated data in hexadecimal")
+    associated.add_argument("--aad-file", help="read binary GCM/EtM associated data in chunks")
     parser.add_argument("--input", required=True, dest="input_path")
     parser.add_argument("--output", dest="output_path")
     return parser
@@ -338,7 +318,7 @@ def _run_derive(argv):
 
 
 def _run_gcm(args, automatic_output):
-    """Выполняет файловый GCM с общим отказом аутентификации."""
+    """Выполняет потоковый GCM или EtM с общим отказом аутентификации."""
     if automatic_output and Path(args.output_path).exists():
         print(f"error: output file already exists: {args.output_path}", file=sys.stderr)
         return 1
@@ -349,7 +329,11 @@ def _run_gcm(args, automatic_output):
             args.key = csprng.generate_random_bytes(args.key_size // 8)
         elif is_predictable_key(args.key):
             print("warning: key looks predictable", file=sys.stderr)
-        if args.encrypt:
+        if args.mode == "etm":
+            material = derive_key_material(args.key)
+            operation = encrypt_etm_file if args.encrypt else decrypt_etm_file
+            operation(material, args.input_path, args.output_path, aad, exclusive=automatic_output)
+        elif args.encrypt:
             encrypt_gcm_file(args.key, args.input_path, args.output_path, aad,
                              exclusive=automatic_output)
         else:
@@ -393,8 +377,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--nonce is supported only for GCM")
         if args.encrypt:
             parser.error("--nonce can only be used with --decrypt")
-    if args.mode != "gcm" and (args.aad is not None or args.aad_file is not None):
-        parser.error("--aad and --aad-file require --mode gcm")
+    if args.mode not in ("gcm", "etm") and (args.aad is not None or args.aad_file is not None):
+        parser.error("--aad and --aad-file require --mode gcm or etm")
+    if args.mode == "etm" and args.iv is not None:
+        parser.error("--iv is not supported for EtM; the authenticated IV is stored in the packet")
     if args.iv is not None:
         try:
             args.iv = parse_nonce(args.iv) if args.mode == "gcm" else parse_iv(args.iv)
@@ -410,107 +396,75 @@ def main(argv: Sequence[str] | None = None) -> int:
         suffix = ".enc" if args.encrypt else ".dec"
         args.output_path = f"{args.input_path}{suffix}"
 
-    if args.mode == "gcm":
+    if args.mode in ("gcm", "etm"):
         return _run_gcm(args, automatic_output)
 
     try:
-        input_data = read_file(args.input_path)
+        source = Path(args.input_path).open("rb")
     except FileNotFoundError:
-        print(
-            f"error: input file not found: {args.input_path}",
-            file=sys.stderr,
-        )
+        print(f"error: input file not found: {args.input_path}", file=sys.stderr)
         return 1
     except PermissionError:
-        print(
-            f"error: permission denied while reading: {args.input_path}",
-            file=sys.stderr,
-        )
+        print(f"error: permission denied while reading: {args.input_path}", file=sys.stderr)
         return 1
     except OSError:
         print(f"error: cannot read input file: {args.input_path}", file=sys.stderr)
         return 1
 
-    if automatic_output and Path(args.output_path).exists():
-        print(
-            f"error: output file already exists: {args.output_path}",
-            file=sys.stderr,
-        )
-        return 1
-
-    if args.key is not None and is_predictable_key(args.key):
-        print("warning: key looks predictable", file=sys.stderr)
-
     try:
+        if automatic_output and Path(args.output_path).exists():
+            print(f"error: output file already exists: {args.output_path}", file=sys.stderr)
+            return 1
+        if args.key is not None and is_predictable_key(args.key):
+            print("warning: key looks predictable", file=sys.stderr)
+
+        iv = None
         if args.encrypt:
-            if args.mode == "ecb":
-                if args.key is None:
-                    args.key = csprng.generate_random_bytes(args.key_size // 8)
-                    print(f"[INFO] Generated random key: {args.key.hex()}")
-                output_data = encrypt_ecb(args.key, input_data)
-            else:
+            if args.mode != "ecb":
                 iv = csprng.generate_random_bytes(16)
-                if args.key is None:
-                    args.key = csprng.generate_random_bytes(args.key_size // 8)
-                    print(f"[INFO] Generated random key: {args.key.hex()}")
-                ciphertext = MODE_ENCRYPTORS[args.mode](args.key, iv, input_data)
-                output_data = iv + ciphertext
-        else:
-            if args.mode == "ecb":
-                output_data = decrypt_ecb(args.key, input_data)
-            else:
-                if args.iv is not None:
-                    iv = args.iv
-                    ciphertext = input_data
-                else:
-                    if len(input_data) < 16:
-                        print(
-                            "error: input file is too short to contain a "
-                            f"16-byte IV: {args.input_path}",
-                            file=sys.stderr,
-                        )
-                        return 1
-                    iv = input_data[:16]
-                    ciphertext = input_data[16:]
-                output_data = MODE_DECRYPTORS[args.mode](args.key, iv, ciphertext)
+            if args.key is None:
+                args.key = csprng.generate_random_bytes(args.key_size // 8)
+                print(f"[INFO] Generated random key: {args.key.hex()}")
+        elif args.mode != "ecb":
+            try:
+                iv = args.iv if args.iv is not None else read_exact(source, 16)
+            except OSError as error:
+                raise InputReadError(str(error)) from error
+            if len(iv) != 16:
+                print(f"error: input file is too short to contain a 16-byte IV: {args.input_path}",
+                      file=sys.stderr)
+                return 1
+
+        # Источник закрывается до публикации, включая случай input == output.
+        with atomic_output(args.output_path, exclusive=automatic_output) as output:
+            with source:
+                if args.encrypt and iv is not None:
+                    output.write(iv)
+                transform_stream(source, output, args.mode, args.key, iv, decrypt=args.decrypt)
     except csprng.RandomGenerationError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     except PaddingError:
-        print(
-            "error: invalid padding (wrong key or corrupted data)",
-            file=sys.stderr,
-        )
+        print("error: invalid padding (wrong key or corrupted data)", file=sys.stderr)
         return 1
     except (EcbCiphertextLengthError, CbcCiphertextLengthError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-
-    try:
-        if automatic_output:
-            write_file_exclusive(args.output_path, output_data)
-        else:
-            write_file(args.output_path, output_data)
     except FileExistsError:
-        print(
-            f"error: output file already exists: {args.output_path}",
-            file=sys.stderr,
-        )
+        print(f"error: output file already exists: {args.output_path}", file=sys.stderr)
+        return 1
+    except InputReadError:
+        print(f"error: cannot read input file: {args.input_path}", file=sys.stderr)
         return 1
     except FileNotFoundError:
-        print(
-            f"error: output directory does not exist: {args.output_path}",
-            file=sys.stderr,
-        )
+        print(f"error: output directory does not exist: {args.output_path}", file=sys.stderr)
         return 1
     except PermissionError:
-        print(
-            f"error: permission denied while writing: {args.output_path}",
-            file=sys.stderr,
-        )
+        print(f"error: permission denied while writing: {args.output_path}", file=sys.stderr)
         return 1
     except OSError:
         print(f"error: cannot write output file: {args.output_path}", file=sys.stderr)
         return 1
-
+    finally:
+        source.close()
     return 0

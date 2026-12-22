@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 import pytest
 
 from cryptocore.aes import encrypt_block
@@ -270,13 +273,13 @@ def test_cli_preserves_file_created_during_automatic_output_race(
     raced_output = b"created by another process"
     input_path.write_bytes(b"plaintext")
 
-    def raise_file_exists(path, data):
-        assert path == str(output_path)
-        assert data
+    def raise_file_exists(temporary, path):
+        assert Path(path) == output_path
+        assert Path(temporary).read_bytes()
         output_path.write_bytes(raced_output)
         raise FileExistsError
 
-    monkeypatch.setattr("cryptocore.cli.write_file_exclusive", raise_file_exists)
+    monkeypatch.setattr(os, "link", raise_file_exists)
 
     result = main(automatic_output_arguments("--encrypt", input_path))
 
@@ -292,12 +295,12 @@ def test_cli_reports_automatic_output_write_error(tmp_path, monkeypatch, capsys)
     output_path = tmp_path / "message.bin.enc"
     input_path.write_bytes(b"plaintext")
 
-    def raise_write_error(path, data):
-        assert path == str(output_path)
-        assert data
+    def raise_write_error(temporary, path):
+        assert Path(path) == output_path
+        assert Path(temporary).read_bytes()
         raise OSError("simulated write error")
 
-    monkeypatch.setattr("cryptocore.cli.write_file_exclusive", raise_write_error)
+    monkeypatch.setattr(os, "link", raise_write_error)
 
     result = main(automatic_output_arguments("--encrypt", input_path))
 
