@@ -1,5 +1,8 @@
 # Демонстрация CryptoCore
 
+Полные команды для ручного показа в Git Bash и PowerShell, автоматический
+показ всех восьми спринтов и режим с паузами по Enter: [DEFENSE.md](DEFENSE.md).
+
 Показ на 5–7 минут, без реальных секретов. Окружение: установленный проект
 и Python. Команда: `python docs/examples/demo.py`; созданные файлы временные.
 Чтобы сохранить протокол: `python docs/examples/demo.py > demo-output.txt`.
