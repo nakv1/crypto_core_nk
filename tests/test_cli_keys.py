@@ -10,6 +10,7 @@ from cryptocore.modes.cfb import encrypt as encrypt_cfb
 from cryptocore.modes.ctr import encrypt as encrypt_ctr
 from cryptocore.modes.ecb import encrypt as encrypt_ecb
 from cryptocore.modes.ofb import encrypt as encrypt_ofb
+from cryptocore.modes.gcm import decrypt as decrypt_gcm
 
 
 MODES_WITH_IV = ["cbc", "cfb", "ofb", "ctr"]
@@ -426,3 +427,59 @@ def test_generated_key_remains_printed_when_output_write_fails(
     assert captured.out == GENERATED_KEY_LINE
     assert "error:" in captured.err
     assert not output_path.exists()
+@pytest.mark.parametrize("mode", [*ALL_MODES, "gcm"])
+@pytest.mark.parametrize("key_size", [128, 256])
+def test_generated_key_size_and_explicit_key_round_trip(mode, key_size, tmp_path, capsys):
+    source, encrypted, restored = (tmp_path / name for name in ("source", "encrypted", "restored"))
+    data = bytes(range(256)) + b"partial block"
+    source.write_bytes(data)
+    assert main(cli_arguments(mode, "--encrypt", source, encrypted) +
+                ["--key-size", str(key_size)]) == 0
+    capture = capsys.readouterr()
+    key_hex = capture.out.strip().split(": ")[1]
+    assert len(key_hex) == key_size // 4
+    key = bytes.fromhex(key_hex)
+    packet = encrypted.read_bytes()
+    if mode == "gcm":
+        assert decrypt_gcm(key, packet[:12], packet[12:]) == data
+    elif mode == "ecb":
+        assert packet == encrypt_ecb(key, data)
+    else:
+        assert packet[16:] == MODE_ENCRYPTORS[mode](key, packet[:16], data)
+    # Без --key-size вариант определяется по длине переданного ключа.
+    assert main(cli_arguments(mode, "--decrypt", encrypted, restored, key=key_hex)) == 0
+    assert restored.read_bytes() == data
+
+
+@pytest.mark.parametrize("key_size", [128, 256])
+def test_explicit_matching_key_size(key_size, tmp_path):
+    source, encrypted = tmp_path / "source", tmp_path / "encrypted"
+    source.write_bytes(b"message")
+    key = bytes(range(key_size // 8))
+    assert main(cli_arguments("ecb", "--encrypt", source, encrypted, key=key) +
+                ["--key-size", str(key_size)]) == 0
+    assert encrypted.read_bytes() == encrypt_ecb(key, b"message")
+
+
+@pytest.mark.parametrize("key_size,key_length", [(128, 32), (256, 16)])
+@pytest.mark.parametrize("operation", ["--encrypt", "--decrypt"])
+@pytest.mark.parametrize("mode", ["ecb", "gcm"])
+def test_mismatched_key_size_preserves_output(key_size, key_length, operation, mode,
+                                             tmp_path, monkeypatch, capsys):
+    output = tmp_path / "output"
+    output.write_bytes(b"keep existing result")
+    generator = set_generator(monkeypatch, [])
+    with pytest.raises(SystemExit) as error:
+        main(cli_arguments(mode, operation, tmp_path / "missing", output, key=bytes(key_length)) +
+             ["--key-size", str(key_size)])
+    assert error.value.code == 2
+    assert "does not match" in capsys.readouterr().err
+    assert generator.call_args_list == []
+    assert output.read_bytes() == b"keep existing result"
+
+
+@pytest.mark.parametrize("key_size", ["0", "192", "512", "abc"])
+def test_cli_rejects_unsupported_key_size(key_size, tmp_path):
+    with pytest.raises(SystemExit) as error:
+        main(cli_arguments("ecb", "--encrypt", tmp_path / "missing") + ["--key-size", key_size])
+    assert error.value.code == 2

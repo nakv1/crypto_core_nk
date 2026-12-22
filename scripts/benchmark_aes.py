@@ -55,15 +55,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", type=_positive, nargs="+", default=[1], metavar="MIB")
     parser.add_argument("--repeats", type=_positive, default=3)
+    parser.add_argument("--key-size", type=int, choices=[128, 256], default=128)
     parser.add_argument("--json-output", type=Path)
     args = parser.parse_args(argv)
     measurements: list[dict[str, Any]] = []
     report: dict[str, Any] = {"python": platform.python_version(), "platform": platform.platform(),
               "pycryptodome": version("pycryptodome"), "repeats": args.repeats,
+              "key_size_bits": args.key_size,
               "scope": "in-process; setup included; reference and random generation excluded",
               "measurements": measurements}
     try:
-        key = generate_random_bytes(16)
+        key = generate_random_bytes(args.key_size // 8)
         print("mode | MiB | encrypt MiB/s | decrypt MiB/s | reference matched", flush=True)
         for size in args.sizes:
             data = bytes(range(256)) * (size * 1024 * 1024 // 256)

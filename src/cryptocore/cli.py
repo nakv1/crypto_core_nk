@@ -53,10 +53,10 @@ HASH_ALGORITHMS = {
 
 
 def parse_key(value: str) -> bytes:
-    """Проверка и преобразование ключа AES-128."""
-    if len(value) != 32:
+    """Проверка и преобразование ключа AES-128 или AES-256."""
+    if len(value) not in (32, 64):
         raise argparse.ArgumentTypeError(
-            "key must contain exactly 32 hexadecimal characters"
+            "key must contain exactly 32 or 64 hexadecimal characters"
         )
     if any(character not in "0123456789abcdefABCDEF" for character in value):
         raise argparse.ArgumentTypeError(
@@ -79,7 +79,7 @@ def parse_iv(value: str) -> bytes:
 
 
 def parse_mac_key(value: str) -> bytes:
-    """Разбор hex-ключа MAC без ограничения длины AES-128."""
+    """Разбор hex-ключа MAC произвольной длины."""
     if len(value) % 2 or any(c not in "0123456789abcdefABCDEF" for c in value):
         raise argparse.ArgumentTypeError("MAC key must contain an even number of hexadecimal characters")
     return bytes.fromhex(value)
@@ -111,7 +111,7 @@ def build_encryption_parser() -> argparse.ArgumentParser:
     """Создание парсера аргументов шифрования."""
     parser = argparse.ArgumentParser(
         prog="cryptocore",
-        description="Encrypt or decrypt files with AES-128.",
+        description="Encrypt or decrypt files with AES-128 or AES-256.",
         epilog='For hashing use "cryptocore dgst"; for key derivation use "cryptocore derive".',
     )
     parser.add_argument("--algorithm", choices=["aes"], required=True)
@@ -123,7 +123,11 @@ def build_encryption_parser() -> argparse.ArgumentParser:
     operation.add_argument("--encrypt", action="store_true")
     operation.add_argument("--decrypt", action="store_true")
 
-    parser.add_argument("--key", type=parse_key)
+    parser.add_argument("--key", type=parse_key, help="AES key: 32 or 64 hexadecimal characters")
+    parser.add_argument(
+        "--key-size", type=int, choices=[128, 256],
+        help="AES key size in bits; default: infer from --key, or 128 when generating a key",
+    )
     initialization = parser.add_mutually_exclusive_group()
     initialization.add_argument("--iv", help="IV for decryption; GCM alias for --nonce")
     initialization.add_argument("--nonce", type=parse_nonce, help="12-byte GCM nonce for decryption")
@@ -146,7 +150,7 @@ def build_digest_parser() -> argparse.ArgumentParser:
     )
     mac_mode = parser.add_mutually_exclusive_group()
     mac_mode.add_argument("--hmac", action="store_true", help="calculate HMAC-SHA256")
-    mac_mode.add_argument("--cmac", action="store_true", help="calculate AES-128-CMAC")
+    mac_mode.add_argument("--cmac", action="store_true", help="calculate AES-128/256-CMAC")
     parser.add_argument("--key", type=parse_mac_key, help="MAC key in hexadecimal")
     parser.add_argument("--input", required=True, dest="input_path")
     destination = parser.add_mutually_exclusive_group()
@@ -170,8 +174,8 @@ def _run_digest(argv: Sequence[str]) -> int:
         else:
             if args.algorithm not in (None, "aes"):
                 parser.error("--cmac supports only --algorithm aes")
-            if len(args.key) != 16:
-                parser.error("AES-CMAC key must contain exactly 32 hexadecimal characters")
+            if len(args.key) not in (16, 32):
+                parser.error("AES-CMAC key must contain exactly 32 or 64 hexadecimal characters")
             hash_object = CMAC(args.key)
     else:
         if args.verify_path is not None:
@@ -342,7 +346,7 @@ def _run_gcm(args, automatic_output):
     generated = args.key is None
     try:
         if generated:
-            args.key = csprng.generate_random_bytes(16)
+            args.key = csprng.generate_random_bytes(args.key_size // 8)
         elif is_predictable_key(args.key):
             print("warning: key looks predictable", file=sys.stderr)
         if args.encrypt:
@@ -376,6 +380,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = build_encryption_parser()
     args = parser.parse_args(argv)
+
+    if args.key_size is None:
+        args.key_size = len(args.key) * 8 if args.key is not None else 128
+    elif args.key is not None and len(args.key) * 8 != args.key_size:
+        parser.error("--key length does not match --key-size")
 
     if args.decrypt and args.key is None:
         parser.error("--key is required with --decrypt")
@@ -436,13 +445,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.encrypt:
             if args.mode == "ecb":
                 if args.key is None:
-                    args.key = csprng.generate_random_bytes(16)
+                    args.key = csprng.generate_random_bytes(args.key_size // 8)
                     print(f"[INFO] Generated random key: {args.key.hex()}")
                 output_data = encrypt_ecb(args.key, input_data)
             else:
                 iv = csprng.generate_random_bytes(16)
                 if args.key is None:
-                    args.key = csprng.generate_random_bytes(16)
+                    args.key = csprng.generate_random_bytes(args.key_size // 8)
                     print(f"[INFO] Generated random key: {args.key.hex()}")
                 ciphertext = MODE_ENCRYPTORS[args.mode](args.key, iv, input_data)
                 output_data = iv + ciphertext

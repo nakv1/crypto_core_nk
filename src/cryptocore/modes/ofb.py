@@ -1,18 +1,19 @@
-"""Режим AES-128 OFB с явным построением гаммы."""
+"""Режим AES-128/256 OFB с явным построением гаммы."""
 
-from cryptocore.aes import BLOCK_SIZE, encrypt_block
+from cryptocore.aes import BLOCK_SIZE, AESBlockCipher
 from cryptocore.modes._utils import validate_iv, xor_bytes
 
 
 def _transform(key: bytes, iv: bytes, data: bytes) -> bytes:
     """Преобразование данных общей для OFB операцией."""
+    aes = AESBlockCipher(key)
     validate_iv(iv)
 
     output_fragments = []
     feedback = iv
     for offset in range(0, len(data), BLOCK_SIZE):
         fragment = data[offset : offset + BLOCK_SIZE]
-        feedback = encrypt_block(key, feedback)
+        feedback = aes.encrypt_block(feedback)
         output_fragments.append(xor_bytes(fragment, feedback[: len(fragment)]))
     return b"".join(output_fragments)
 

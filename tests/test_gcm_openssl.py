@@ -39,6 +39,7 @@ def libcrypto():
         "EVP_CIPHER_CTX_new": (c.c_void_p, []),
         "EVP_CIPHER_CTX_free": (None, [c.c_void_p]),
         "EVP_aes_128_gcm": (c.c_void_p, []),
+        "EVP_aes_256_gcm": (c.c_void_p, []),
         "EVP_CIPHER_CTX_ctrl": (c.c_int, [c.c_void_p, c.c_int, c.c_int, c.c_void_p]),
     }
     for operation in ["Encrypt", "Decrypt"]:
@@ -62,7 +63,8 @@ def openssl_gcm(library, key, nonce, data, aad, tag=None):
     context = library.EVP_CIPHER_CTX_new()
     assert context
     try:
-        assert initialize(context, library.EVP_aes_128_gcm(), None, None, None) == 1
+        cipher = getattr(library, f"EVP_aes_{len(key) * 8}_gcm")()
+        assert initialize(context, cipher, None, None, None) == 1
         assert library.EVP_CIPHER_CTX_ctrl(context, 0x9, len(nonce), None) == 1
         assert initialize(context, None, None, key, nonce) == 1
         count = c.c_int()
@@ -87,10 +89,11 @@ def openssl_gcm(library, key, nonce, data, aad, tag=None):
 
 
 @pytest.mark.parametrize("nonce_size", [8, 12, 16])
+@pytest.mark.parametrize("key_size", [16, 32])
 @pytest.mark.parametrize("size", [0, 1, 15, 16, 17, 257])
 @pytest.mark.parametrize("aad", [b"", b"metadata with partial block"])
-def test_gcm_both_directions(libcrypto, nonce_size, size, aad):
-    key, nonce, data = bytes(range(16)), bytes(range(nonce_size)), b"a" * size
+def test_gcm_both_directions(libcrypto, key_size, nonce_size, size, aad):
+    key, nonce, data = bytes(range(key_size)), bytes(range(nonce_size)), b"a" * size
     actual = encrypt(key, nonce, data, aad)
     assert openssl_gcm(libcrypto, key, nonce, actual[:-16], aad, actual[-16:]) == data
     expected = openssl_gcm(libcrypto, key, nonce, data, aad)

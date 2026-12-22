@@ -16,17 +16,17 @@ _DOMAIN = b"CryptoCore-EtM-CTR-HMAC-SHA256-v1\x00"
 
 
 class EncryptThenMAC:
-    """48 случайных байт материала: первые 16 для AES, остальные 32 для HMAC."""
+    """48/64 байта материала: 16/32 для AES-128/256, последние 32 для HMAC."""
 
     def __init__(self, key_material: bytes | bytearray | memoryview):
-        """Разделяет 48 байт материала на AES-ключ и ключ HMAC."""
+        """Разделяет 48 или 64 байта материала на AES-ключ и ключ HMAC."""
         if not isinstance(key_material, (bytes, bytearray, memoryview)):
             raise TypeError("key material must be bytes-like")
         key_material = bytes(key_material)
-        if len(key_material) != 48:
-            raise ValueError("EtM requires exactly 48 bytes of key material")
-        self._encryption_key = key_material[:16]
-        self._mac_key = key_material[16:]
+        if len(key_material) not in (48, 64):
+            raise ValueError("EtM requires exactly 48 or 64 bytes of key material")
+        self._encryption_key = key_material[:-32]
+        self._mac_key = key_material[-32:]
 
     def _tag(self, body, aad):
         """Аутентифицирует домен, обе части ключа, IV, данные и границы полей."""

@@ -72,3 +72,18 @@ def test_cfb_functions_accept_empty_data():
 def test_cfb_functions_reject_wrong_iv_length(operation, invalid_iv):
     with pytest.raises(ValueError, match="IV must be exactly 16 bytes"):
         operation(KEY, invalid_iv, b"")
+
+
+def test_aes256_matches_full_nist_vector():
+    """NIST SP 800-38A, F.3.17/F.3.18, четыре блока AES-256."""
+    key = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+    plaintext = bytes.fromhex(
+        "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+    )
+    ciphertext = bytes.fromhex(
+        "dc7e84bfda79164b7ecd8486985d386039ffed143b28b1c832113c6331e5407b"
+        "df10132415e54b92a13ed0a8267ae2f975a385741ab9cef82031623d55b1e471"
+    )
+    assert encrypt(key, IV, plaintext) == ciphertext
+    assert decrypt(key, IV, ciphertext) == plaintext

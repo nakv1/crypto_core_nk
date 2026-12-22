@@ -29,8 +29,12 @@ def cli_arguments(operation, input_path, output_path, key=KEY_HEX):
     "key",
     [
         "z" * 32,
+        "z" * 64,
         "2b7e151628aed2a6ab f7158809cf4f3c",
         "00" * 15,
+        "00" * 24,
+        "00" * 31,
+        "00" * 33,
     ],
 )
 def test_cli_rejects_invalid_key(key, tmp_path, capsys):

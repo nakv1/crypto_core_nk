@@ -1,6 +1,6 @@
-"""Режим AES-128 CBC с явной обработкой блоков."""
+"""Режим AES-128/256 CBC с явной обработкой блоков."""
 
-from cryptocore.aes import BLOCK_SIZE, decrypt_block, encrypt_block
+from cryptocore.aes import BLOCK_SIZE, AESBlockCipher
 from cryptocore.modes._utils import validate_iv, xor_bytes
 from cryptocore.padding import pad, unpad
 
@@ -11,6 +11,7 @@ class CiphertextLengthError(ValueError):
 
 def encrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes:
     """Шифрование полных блоков CBC без дополнения."""
+    aes = AESBlockCipher(key)
     validate_iv(iv)
     if len(data) % BLOCK_SIZE != 0:
         raise ValueError("raw CBC input length must be a multiple of 16 bytes")
@@ -19,7 +20,7 @@ def encrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes:
     feedback = iv
     for offset in range(0, len(data), BLOCK_SIZE):
         block = data[offset : offset + BLOCK_SIZE]
-        ciphertext_block = encrypt_block(key, xor_bytes(block, feedback))
+        ciphertext_block = aes.encrypt_block(xor_bytes(block, feedback))
         encrypted_blocks.append(ciphertext_block)
         feedback = ciphertext_block
     return b"".join(encrypted_blocks)
@@ -27,6 +28,7 @@ def encrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes:
 
 def decrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes:
     """Расшифрование полных блоков CBC без удаления дополнения."""
+    aes = AESBlockCipher(key)
     validate_iv(iv)
     if len(data) % BLOCK_SIZE != 0:
         raise ValueError("raw CBC input length must be a multiple of 16 bytes")
@@ -35,7 +37,7 @@ def decrypt_raw(key: bytes, iv: bytes, data: bytes) -> bytes:
     feedback = iv
     for offset in range(0, len(data), BLOCK_SIZE):
         ciphertext_block = data[offset : offset + BLOCK_SIZE]
-        plaintext_block = xor_bytes(decrypt_block(key, ciphertext_block), feedback)
+        plaintext_block = xor_bytes(aes.decrypt_block(ciphertext_block), feedback)
         decrypted_blocks.append(plaintext_block)
         feedback = ciphertext_block
     return b"".join(decrypted_blocks)

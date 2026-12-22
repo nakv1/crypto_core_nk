@@ -1,6 +1,6 @@
 # Руководство пользователя CryptoCore
 
-CryptoCore 0.1.0 — учебная библиотека и CLI для AES-128, SHA-256/SHA3-256,
+CryptoCore 0.1.0 — учебная библиотека и CLI для AES-128/256, SHA-256/SHA3-256,
 HMAC-SHA256, AES-CMAC и PBKDF2-HMAC-SHA256. Для шифрования с проверкой
 подлинности используйте GCM. [API](API.md) описывает библиотечные вызовы,
 [DEVELOPMENT](DEVELOPMENT.md) — проверку и сборку.
@@ -44,6 +44,7 @@ PowerShell и bash, кроме явно отмеченных сравнений 
 | Задача | Команда |
 |---|---|
 | Зашифровать с новым ключом | `cryptocore --algorithm aes --mode gcm --encrypt --input message.bin` |
+| Зашифровать с новым ключом AES-256 | `cryptocore --algorithm aes --mode gcm --key-size 256 --encrypt --input message.bin` |
 | Расшифровать | `cryptocore --algorithm aes --mode gcm --decrypt --key KEY_HEX --input message.bin.enc` |
 | SHA-256 | `cryptocore dgst --algorithm sha256 --input message.bin` |
 | SHA3-256 | `cryptocore dgst --algorithm sha3-256 --input message.bin` |
@@ -53,13 +54,21 @@ PowerShell и bash, кроме явно отмеченных сравнений 
 | Получить ключ | `cryptocore derive --password-file password.bin --iterations 600000 --length 32 --output master.key` |
 
 `KEY_HEX`/`AES_KEY_HEX` здесь — места для своих ключей, а не буквальные значения.
-AES и CMAC требуют ровно 32 hex-символа (16 байт), HMAC — чётный hex
+AES и CMAC требуют 32 hex-символа (AES-128, 16 байт) или 64 (AES-256,
+32 байта), HMAC — чётный hex
 произвольной длины. Hex задаётся без пробелов и `0x`, регистр неважен.
 Все ключи в воспроизводимых примерах ниже публичны и предназначены для тестов.
 
 ## Шифрование и расшифрование во всех режимах
 
-Подготовьте `message.bin` с любым бинарным содержимым. AES-256 не поддерживается.
+Подготовьте `message.bin` с любым бинарным содержимым. Во всех режимах
+поддерживаются AES-128 и AES-256; вариант определяется по длине ключа.
+Примеры ниже используют AES-128. Для AES-256 передайте 64 hex-символа:
+
+```text
+cryptocore --algorithm aes --mode gcm --encrypt --key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 --input message.bin --output message.aes256.gcm
+cryptocore --algorithm aes --mode gcm --decrypt --key 603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4 --input message.aes256.gcm --output restored.aes256.bin
+```
 
 ```text
 cryptocore --algorithm aes --mode ecb --encrypt --key 2b7e151628aed2a6abf7158809cf4f3c --input message.bin --output message.ecb
@@ -86,7 +95,7 @@ cryptocore --algorithm aes --mode gcm --decrypt --key 2b7e151628aed2a6abf7158809
 | CFB-128, OFB, CTR | IV[16] + ciphertext | `16 + N` |
 | GCM | nonce[12] + ciphertext + tag[16] | `28 + N` |
 
-Формат не хранит имя алгоритма/режима, AAD, пароль или ключ. Эти параметры
+Формат не хранит имя алгоритма/режима, размер ключа, AAD, пароль или ключ. Эти параметры
 передаются получателю отдельно. Классические режимы работают с файлом целиком
 в памяти; GCM обрабатывает файл частями и требует свободного временного диска.
 
@@ -103,6 +112,10 @@ cryptocore --algorithm aes --mode ctr --decrypt --key 2b7e151628aed2a6abf7158809
 автоматический путь не заменяется. Явный `--output` разрешает перезапись.
 GCM публикует результат атомарно; обычные режимы используют прямую запись.
 Без `--key` при шифровании ключ AES генерируется и один раз выводится в stdout.
+По умолчанию генерируется ключ AES-128; для AES-256 укажите `--key-size 256`.
+Флаг `--key-size 128` явно выбирает AES-128. При переданном `--key` флаг
+необязателен; если указан, его значение должно совпасть с длиной ключа,
+иначе команда завершается с кодом 2 до чтения файлов.
 Сохраните его отдельно сразу: в пакете его нет. При расшифровании ключ обязателен.
 
 ## GCM и AAD
@@ -161,7 +174,8 @@ cryptocore dgst --cmac --key 00112233445566778899aabbccddeeff --input message.bi
 ```
 
 HMAC использует SHA256; для нового ключа рекомендуется 32 случайных байта.
-CMAC использует AES-128 и ключ 16 байт. Ключ MAC автоматически не генерируется.
+CMAC использует AES-128 с ключом 16 байт или AES-256 с ключом 32 байта.
+Размер определяется по `--key`. Ключ MAC автоматически не генерируется.
 `--algorithm` можно опустить при `--hmac`/`--cmac`.
 Вывод генерации — `MAC_HEX INPUT_PATH` (один пробел, LF).
 Файл проверки должен содержать ровно одну непустую запись с полным hex-MAC
@@ -210,7 +224,7 @@ CLI обнуляет свою изменяемую копию пароля по�
 | Сообщение/ситуация | Действие |
 |---|---|
 | `cryptocore` не найден | Активируйте venv или используйте `python -m cryptocore` |
-| Ошибка длины key/IV/nonce | AES/IV: 32 hex, GCM nonce: 24 hex, без `0x`/пробелов |
+| Ошибка длины key/IV/nonce | AES: 32/64 hex, IV: 32 hex, GCM nonce: 24 hex, без `0x`/пробелов |
 | `Authentication failed` | Сверьте ключ, AAD и формат заголовка; восстановите исходный пакет из доверенной копии |
 | `invalid padding` | Проверьте режим/ключ, IV и наличие заголовка; padding не подтверждает подлинность |
 | `output file already exists` | Выберите новое имя через `--output` либо удалите только свой ненужный результат |

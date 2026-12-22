@@ -32,7 +32,7 @@ flowchart TD
 
 `cryptocore`, `modes` — пространства имён; `hash`, `mac`, `kdf` также
 реэкспортируют перечисленные ниже классы и функции. `__main__` запускает CLI.
-Совместимость: AES только 128 бит, CFB только CFB-128, GCM с полным тегом 16 байт.
+Совместимость: AES-128 и AES-256, CFB только CFB-128, GCM с полным тегом 16 байт.
 Пакеты CryptoCore не являются контейнерами OpenSSL `Salted__`, GPG или CMS.
 Проект учебный: собственные раунды SHA, GHASH и Python-код не гарантируют
 постоянное время. Изменения API и форматов отражаются в [CHANGELOG](../CHANGELOG.md).
@@ -44,20 +44,28 @@ BLOCK_SIZE = 16
 encrypt_block(key: bytes, block: bytes) -> bytes
 decrypt_block(key: bytes, block: bytes) -> bytes
 AES128(key: bytes)
-AES128.encrypt_block(block: bytes) -> bytes
+AES256(key: bytes)
+AESBlockCipher(key: bytes)
+# методы AESBlockCipher, AES128 и AES256
+AESBlockCipher.encrypt_block(block: bytes) -> bytes
+AESBlockCipher.decrypt_block(block: bytes) -> bytes
 ```
 
-Функции шифруют/расшифровывают ровно один блок AES-128. `key` и `block` — по
-16 байт, результат — 16 байт. `AES128` повторно использует расписание ключа;
-его метод выполняет ту же операцию шифрования. Неверная длина вызывает
+Функции шифруют/расшифровывают ровно один блок AES-128 или AES-256.
+`key` — 16 или 32 байта, `block` и результат — всегда 16 байт.
+`AESBlockCipher` выбирает вариант по длине ключа, `AES128` требует ровно
+16 байт, `AES256` — ровно 32. Все три класса повторно используют расписание
+ключа и предоставляют методы шифрования и расшифрования. Неверная длина вызывает
 `ValueError`, неподходящий тип — `TypeError` со стороны Python/PyCryptodome.
 Это примитив для построения режимов, без IV, padding или аутентификации.
 
 ```python
-from cryptocore.aes import AES128, decrypt_block
+from cryptocore.aes import AES128, AES256, decrypt_block
 key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")  # публичный тестовый ключ
 block = b"0123456789abcdef"
 assert decrypt_block(key, AES128(key).encrypt_block(block)) == block
+key256 = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+assert AES256(key256).decrypt_block(AES256(key256).encrypt_block(block)) == block
 ```
 
 ## `cryptocore.padding`
@@ -96,7 +104,7 @@ encrypt(key: bytes, iv: bytes, data: bytes) -> bytes
 decrypt(key: bytes, iv: bytes, data: bytes) -> bytes
 ```
 
-`key` — 16 байт, `iv` — 16 байт; библиотечный вызов не генерирует IV и не
+`key` — 16 или 32 байта, `iv` — 16 байт; библиотечный вызов не генерирует IV и не
 включает его в результат. Результат — преобразованные `bytes`.
 ECB/CBC `encrypt` добавляют PKCS#7, `decrypt` проверяют и удаляют его.
 Их `raw`-варианты требуют кратную 16 длину, включая нулевую, и не меняют её.
@@ -107,8 +115,7 @@ CTR трактует IV как начальный 128-битный big-endian с
 Неверные размеры ключа/IV или некратный `raw`-вход вызывают `ValueError`.
 ECB/CBC `decrypt` с пустым или некратным ciphertext вызывают свой
 `CiphertextLengthError`, неверное дополнение — `PaddingError`.
-Пустые `raw` и потоковые входы могут не обращаться к AES и потому не проверять
-ключ; перед использованием проверяйте размер ключа независимо от сообщения.
+Ключ проверяется также для пустых `raw` и потоковых входов.
 Эти режимы не аутентифицируют данные; ECB раскрывает повторяющиеся блоки.
 
 ```python
@@ -143,7 +150,7 @@ decrypt(key: bytes, nonce: bytes, data: bytes, aad: AAD = b"") -> bytes
 неверного поля. `aad_chunks` нормализует части в `bytes`, при небинарной
 части вызывает `TypeError`.
 
-`GCM` проверяет 16-байтный ключ при создании. Без `nonce` каждый `encrypt`
+`GCM` проверяет ключ длиной 16 или 32 байта при создании. Без `nonce` каждый `encrypt`
 генерирует новый 12-байтный nonce; поле `nonce` содержит последнее значение
 (до первого шифрования — `None`). Результат — `nonce || ciphertext || tag[16]`.
 `decrypt` читает nonce из пакета. При явном nonce экземпляр использует его
@@ -178,7 +185,7 @@ GHASH(h: bytes)
 GHASH.update(data: Binary) -> None
 GHASH.pad() -> None
 GHASH.digest() -> bytes
-GCTR(aes: AES128, j0: bytes)
+GCTR(aes: AESBlockCipher, j0: bytes)
 GCTR.update(data: bytes) -> bytes
 GCMAuthenticator(key: bytes, nonce: bytes, aad: AAD = b"")
 GCMAuthenticator.update(ciphertext: bytes) -> None
@@ -253,7 +260,8 @@ EncryptThenMAC.encrypt(plaintext: bytes, aad: AAD = b"") -> bytes
 EncryptThenMAC.decrypt(packet: bytes, aad: AAD = b"") -> bytes
 ```
 
-Материал ровно 48 байт: AES-CTR 16 + HMAC-SHA256 32; неверный тип/размер —
+Материал — 48 байт для AES-128-CTR или 64 для AES-256-CTR: первые 16/32
+байта используются для AES, последние 32 — для HMAC-SHA256. Неверный тип/размер —
 `TypeError`/`ValueError`. Каждый `encrypt` генерирует новый IV и возвращает
 `IV[16] || ciphertext || HMAC[32]`. MAC аутентифицирует домен версии,
 AES-ключ, IV, ciphertext, AAD и две 64-битные длины в байтах; точная формула
@@ -326,9 +334,10 @@ digest_message(message: Binary) -> bytes
 
 HMAC использует собственную SHA256, принимает ключ любой длины (включая
 пустой для тестов), `hash_function` допускает только `sha256` (`ValueError`).
-AES-CMAC требует ровно 16 байт (`ValueError`). Небинарный ключ/сообщение —
+AES-CMAC требует ровно 16 или 32 байта (`ValueError`). Небинарный ключ/сообщение —
 `TypeError`. HMAC: `block_size=64`, `digest_size=32`, `name="hmac-sha256"`;
-CMAC: `block_size=16`, `digest_size=16`, `name="aes-128-cmac"`.
+CMAC: `block_size=16`, `digest_size=16`, `name="aes-128-cmac"` или
+`"aes-256-cmac"` согласно длине ключа экземпляра.
 
 `update` добавляет часть сообщения; `digest` и `hexdigest` возвращают полный
 MAC без изменения состояния. `compute` вычисляет отдельное сообщение с тем
@@ -459,7 +468,10 @@ is_predictable_key(key: bytes) -> bool
 `sys.argv[1:]`. Парсеры возвращают настроенный `ArgumentParser`.
 Весь CLI описан в [USERGUIDE](USERGUIDE.md).
 
-`parse_key`/`parse_iv`/`parse_nonce` требуют ровно 32/32/24 hex-символа;
+`parse_key` требует ровно 32 или 64 hex-символа; `parse_iv` — 32,
+`parse_nonce` — 24. CLI `--key-size {128,256}` задаёт размер генерируемого
+ключа или проверяет соответствие переданного `--key`. Без флага размер
+определяется по ключу, а при генерации используется AES-128.
 `parse_mac_key` и `parse_aad` — чётный hex произвольной длины, включая пустой.
 Возвращают `bytes`, неверное значение — `argparse.ArgumentTypeError`.
 `is_predictable_key` обнаруживает одинаковые/последовательные байты,

@@ -1,4 +1,4 @@
-"""NIST AES_GCM.pdf, примеры AES-128 1–5, и независимый эталон."""
+"""NIST AES_GCM.pdf, примеры AES-128/256, и независимый эталон."""
 
 import random
 
@@ -36,18 +36,19 @@ def test_nist_examples(length, aad, tag):
 
 
 @pytest.mark.parametrize("nonce_length", [1, 8, 12, 13, 16, 60])
+@pytest.mark.parametrize("key", [KEY, KEY * 2])
 @pytest.mark.parametrize("length", [0, 1, 15, 16, 17, 31, 32, 60, 257])
 @pytest.mark.parametrize("aad_length", [0, 1, 15, 16, 17, 20, 65])
-def test_matches_independent_gcm(nonce_length, length, aad_length):
+def test_matches_independent_gcm(key, nonce_length, length, aad_length):
     nonce = bytes(range(nonce_length))
     plaintext = (bytes(range(256)) * 2)[:length]
     aad = bytes(range(aad_length))
-    reference = AES.new(KEY, AES.MODE_GCM, nonce=nonce, mac_len=16)
+    reference = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=16)
     reference.update(aad)
     ciphertext, tag = reference.encrypt_and_digest(plaintext)
-    actual = gcm.encrypt(KEY, nonce, plaintext, (aad[i:i+3] for i in range(0, len(aad), 3)))
+    actual = gcm.encrypt(key, nonce, plaintext, (aad[i:i+3] for i in range(0, len(aad), 3)))
     assert actual == ciphertext + tag
-    assert gcm.decrypt(KEY, nonce, actual, aad) == plaintext
+    assert gcm.decrypt(key, nonce, actual, aad) == plaintext
 
 
 def test_table_multiplication_matches_bit_algorithm():
@@ -91,8 +92,9 @@ def test_inc32_wraps_without_changing_nonce_prefix():
     assert aes.blocks == [NONCE + bytes.fromhex("ffffffff"), NONCE + bytes(4)]
 
 
-def test_no_decryption_on_any_bit_tampering(monkeypatch):
-    packet = gcm.GCM(KEY).encrypt(b"secret", AAD)
+@pytest.mark.parametrize("key", [KEY, KEY * 2])
+def test_no_decryption_on_any_bit_tampering(key, monkeypatch):
+    packet = gcm.GCM(key).encrypt(b"secret", AAD)
 
     def reject_decryption(*args):
         raise AssertionError("plaintext must not be computed")
@@ -102,11 +104,11 @@ def test_no_decryption_on_any_bit_tampering(monkeypatch):
         tampered = bytearray(packet)
         tampered[index // 8] ^= 1 << (index % 8)
         with pytest.raises(AuthenticationError):
-            gcm.GCM(KEY).decrypt(tampered, AAD)
+            gcm.GCM(key).decrypt(tampered, AAD)
     with pytest.raises(AuthenticationError):
-        gcm.GCM(KEY).decrypt(packet, AAD + b"x")
+        gcm.GCM(key).decrypt(packet, AAD + b"x")
     with pytest.raises(AuthenticationError):
-        gcm.GCM(bytes(16)).decrypt(packet, AAD)
+        gcm.GCM(bytes(len(key))).decrypt(packet, AAD)
 
 
 def test_automatic_nonce_is_new_for_each_encryption():
@@ -147,7 +149,7 @@ def test_length_limits(monkeypatch):
 
 
 def test_invalid_parameters():
-    for key in [b"", bytes(15), bytes(17)]:
+    for key in [b"", bytes(15), bytes(17), bytes(24), bytes(31), bytes(33)]:
         with pytest.raises(ValueError):
             gcm.GCM(key)
     with pytest.raises(ValueError):
@@ -156,3 +158,19 @@ def test_invalid_parameters():
         gcm.encrypt(KEY, NONCE, b"", ["text"])
     with pytest.raises(ValueError):
         AES128(KEY).encrypt_block(b"short")
+
+
+@pytest.mark.parametrize("length,aad,tag", [
+    (0, b"", "fd2caa16a5832e76aa132c1453eeda7e"),
+    (64, b"", "b094dac5d93471bdec1a502270e3cc6c"),
+    (0, AAD, "de34b6dcd4cee2fdbec3cea01af1ee44"),
+])
+def test_nist_aes256_examples(length, aad, tag):
+    """NIST AES_GCM.pdf, GCM-AES256, примеры 1–3."""
+    ciphertext = bytes.fromhex(
+        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+        "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad"
+    )
+    expected = ciphertext[:length] + bytes.fromhex(tag)
+    assert gcm.encrypt(KEY * 2, NONCE, PLAINTEXT[:length], aad) == expected
+    assert gcm.decrypt(KEY * 2, NONCE, expected, aad) == PLAINTEXT[:length]

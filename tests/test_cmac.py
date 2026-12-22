@@ -28,24 +28,26 @@ def test_nist_cmac_vectors(length, expected):
     assert mac.compute(MESSAGE[:length]) == expected
 
 
+@pytest.mark.parametrize("key", [KEY, bytes(range(32))])
 @pytest.mark.parametrize("length", [0, 1, 15, 16, 17, 31, 32, 33, 1000])
 @pytest.mark.parametrize("chunk_size", [1, 7, 16, 17, 8192])
-def test_streaming_boundaries(length, chunk_size):
+def test_streaming_boundaries(key, length, chunk_size):
     data = bytes(i % 256 for i in range(length))
-    mac = CMAC(KEY)
+    mac = CMAC(key)
     for start in range(0, len(data), chunk_size):
         mac.update(data[start:start + chunk_size])
-    reference = ReferenceCMAC.new(KEY, msg=data, ciphermod=AES)
+    reference = ReferenceCMAC.new(key, msg=data, ciphermod=AES)
     assert mac.digest() == reference.digest()
     assert mac.digest() == reference.digest()
     assert len(mac._buffer) <= 16
     mac.update(b"suffix")
-    assert mac.digest() == ReferenceCMAC.new(KEY, msg=data + b"suffix", ciphermod=AES).digest()
+    assert mac.digest() == ReferenceCMAC.new(key, msg=data + b"suffix", ciphermod=AES).digest()
+    assert mac.name == f"aes-{len(key) * 8}-cmac"
 
 
-@pytest.mark.parametrize("key", [b"", bytes(15), bytes(17), bytes(32)])
+@pytest.mark.parametrize("key", [b"", bytes(15), bytes(17), bytes(24), bytes(31), bytes(33)])
 def test_wrong_key_length(key):
-    with pytest.raises(ValueError, match="exactly 16 bytes"):
+    with pytest.raises(ValueError, match="exactly 16 or 32 bytes"):
         CMAC(key)
 
 
@@ -56,13 +58,18 @@ def test_invalid_types():
         CMAC(KEY).update("text")
 
 
-def test_cmac_cli_generate_verify_and_tamper(tmp_path, capsys):
+@pytest.mark.parametrize("key,expected", [
+    (KEY, "51f0bebf7e3b9d92fc49741779363cfe"),
+    (bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"),
+     "e1992190549f6ed5696a2c056c315410"),
+])
+def test_cmac_cli_generate_verify_and_tamper(key, expected, tmp_path, capsys):
     data = tmp_path / "input.bin"
     tag = tmp_path / "mac.txt"
     data.write_bytes(MESSAGE)
-    args = ["dgst", "--cmac", "--algorithm", "aes", "--key", KEY.hex(), "--input", str(data)]
+    args = ["dgst", "--cmac", "--algorithm", "aes", "--key", key.hex(), "--input", str(data)]
     assert main(args + ["--output", str(tag)]) == 0
-    assert tag.read_text() == f"51f0bebf7e3b9d92fc49741779363cfe {data}\n"
+    assert tag.read_text() == f"{expected} {data}\n"
     assert main(args + ["--verify", str(tag)]) == 0
     data.write_bytes(MESSAGE + b"x")
     assert main(args + ["--verify", str(tag)]) == 1
@@ -79,3 +86,18 @@ def test_invalid_cmac_arguments(extra):
     with pytest.raises(SystemExit) as error:
         main(["dgst", "--input", "missing"] + extra)
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("length,expected", [
+    (0, "028962f61b7bf89efc6b551f4667d983"),
+    (16, "28a7023f452e8f82bd4bf28d8c37c35c"),
+    (20, "156727dc0878944a023c1fe03bad6d93"),
+    (64, "e1992190549f6ed5696a2c056c315410"),
+])
+def test_nist_aes256_cmac_vectors(length, expected):
+    """NIST AES_CMAC.pdf, CMAC-AES256, примеры 1–4."""
+    key = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+    mac = CMAC(key)
+    mac.update(MESSAGE[:length])
+    assert mac.hexdigest() == expected
+    assert mac.compute(MESSAGE[:length]) == expected

@@ -31,17 +31,18 @@ def main() -> int:
                        "--salt", "000102030405060708090a0b0c0d0e0f",
                        "--iterations", "1000", "--length", "32"])
         master = bytes.fromhex(result.split()[0])
-        aes_key = derive_key(master, "demo/encryption", 16).hex()
         mac_key = derive_key(master, "demo/authentication", 32).hex()
         print("[OK] PBKDF2 and separate purpose keys (public demo password)")
 
-        base = ["--algorithm", "aes", "--mode", "gcm", "--key", aes_key,
-                "--aad", b"demo-v1".hex()]
-        _run([*base, "--encrypt", "--input", str(source), "--output", str(encrypted)])
-        _run([*base, "--decrypt", "--input", str(encrypted), "--output", str(restored)])
-        if restored.read_bytes() != message:
-            raise RuntimeError("GCM round trip mismatch")
-        print("[OK] GCM encryption, authentication and byte-for-byte recovery")
+        for key_size in (128, 256):
+            aes_key = derive_key(master, f"demo/encryption/aes-{key_size}", key_size // 8).hex()
+            base = ["--algorithm", "aes", "--mode", "gcm", "--key", aes_key,
+                    "--aad", b"demo-v1".hex()]
+            _run([*base, "--encrypt", "--input", str(source), "--output", str(encrypted)])
+            _run([*base, "--decrypt", "--input", str(encrypted), "--output", str(restored)])
+            if restored.read_bytes() != message:
+                raise RuntimeError("GCM round trip mismatch")
+            print(f"[OK] AES-{key_size}-GCM encryption, authentication and byte-for-byte recovery")
 
         print("[OK] SHA-256:", _run(["dgst", "--algorithm", "sha256",
                                      "--input", str(source)]).split()[0])

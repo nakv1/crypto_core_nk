@@ -80,11 +80,13 @@ Remove-Item Env:CRYPTOCORE_PURE_PYTHON
 
 ```text
 python scripts/benchmark_aes.py --sizes 1 --repeats 3 --json-output verification_tmp/aes.json
+python scripts/benchmark_aes.py --key-size 256 --sizes 1 --repeats 3 --json-output verification_tmp/aes256.json
 python scripts/benchmark_hash.py --sizes 1 10 --json-output verification_tmp/hash.json
 python scripts/benchmark_kdf.py --iterations 10000 100000 1000000 --json-output verification_tmp/kdf.json
 ```
 
-AES измеряется в процессе, шифрование и расшифрование отдельно по всем
+AES-128 (по умолчанию) или AES-256 (`--key-size 256`) измеряется в процессе,
+шифрование и расшифрование отдельно по всем
 режимам; вне таймера проверяется PyCryptodome. Hash-скрипт включает запуск
 CLI и внешнего процесса, KDF отдельно отмечает прогрев. Не сравнивайте эти
 числа как одинаковые метрики. Не задавайте временные пороги для обычных тестов:

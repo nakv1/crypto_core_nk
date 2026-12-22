@@ -1,4 +1,4 @@
-"""Потоковый AES-128-CMAC по NIST SP 800-38B."""
+"""Потоковый AES-128/256-CMAC по NIST SP 800-38B."""
 
 from cryptocore.aes import encrypt_block
 
@@ -23,12 +23,13 @@ class CMAC:
     name = "aes-128-cmac"
 
     def __init__(self, key: bytes) -> None:
-        """Проверяет ключ длиной 16 байт и вычисляет два ключа финализации CMAC."""
+        """Проверяет ключ длиной 16/32 байта и вычисляет ключи финализации CMAC."""
         if not isinstance(key, (bytes, bytearray, memoryview)):
             raise TypeError("key must be bytes-like")
         self._key = bytes(key)
-        if len(self._key) != 16:
-            raise ValueError("AES-CMAC key must be exactly 16 bytes")
+        if len(self._key) not in (16, 32):
+            raise ValueError("AES-CMAC key must be exactly 16 or 32 bytes")
+        self.name = f"aes-{len(self._key) * 8}-cmac"
         self._k1 = _double(encrypt_block(self._key, bytes(16)))
         self._k2 = _double(self._k1)
         self._state = bytes(16)

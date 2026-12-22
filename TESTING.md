@@ -1,5 +1,41 @@
 # Проверка CryptoCore
 
+## Расширение AES-128 и AES-256 — 2026-12-22
+
+Проверено на Windows 11 / CPython 3.13.12, PyCryptodome 3.23.0,
+интерпретатор проекта `.venv/Scripts/python.exe`.
+
+```text
+python -m pytest -q --cov --cov-report=term-missing --cov-report=json:verification_tmp/coverage-aes128-aes256.json -ra
+```
+
+Результат: **2344 passed, 4 skipped за 184.77 с**. Совокупное покрытие
+строк и ветвей — **99.88%**, порог 91% выполнен. AES-примитив, CLI,
+все AES-режимы и CMAC имеют 100% измеренного покрытия строк и ветвей.
+Пропущены только отдельно включаемые ресурсные проверки:
+`test_large_aad.py` (1), `test_large_file_hash.py` (2),
+`test_large_file_hmac.py` (1); для них нужен `CRYPTOCORE_RUN_LARGE_TESTS=1`.
+
+Проверены оба размера ключа, независимые KAT NIST для AES-256 во всех
+режимах и CMAC, сравнение с PyCryptodome, совместимость OpenSSL CLI
+(ECB/CBC/CFB-128/OFB/CTR) и EVP (GCM) в обоих направлениях.
+Проверки OpenSSL выполнены без пропусков. Источники KAT перечислены
+в [tests/vectors/README.md](tests/vectors/README.md).
+Отдельно проверены отказ при неверной длине ключа, включая пустой вход,
+генерация ключей 128/256 бит, согласованность `--key-size` с `--key`,
+аутентификация до расшифрования и совместимость прежнего EtM с 48 байтами
+материала и нового варианта с 64 байтами.
+
+`python docs/examples/demo.py` успешно проверил AES-128-GCM и AES-256-GCM,
+HMAC и отказы при подмене с сохранением прежнего результата.
+`python scripts/benchmark_aes.py --key-size 256 --sizes 1 --repeats 1
+--json-output verification_tmp/aes256-acceptance.json` проверил шифрование
+и расшифрование 1 МиБ во всех шести режимах; все результаты совпали с эталоном.
+Отчёты сохраняются в игнорируемом `verification_tmp`.
+
+Инспекции изменённых модулей не нашли ошибок. PyCharm сообщил успешную
+сборку с ограниченной доступностью build diagnostics; `git diff --check` прошёл.
+
 ## Проверка генератора через NIST STS
 
 ### Зачем

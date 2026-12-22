@@ -1,4 +1,4 @@
-"""AES-128-GCM по NIST SP 800-38D: собственные GHASH и GCTR.
+"""AES-128/256-GCM по NIST SP 800-38D: собственные GHASH и GCTR.
 
 Низкоуровневые encrypt/decrypt принимают nonce отдельно и работают с C || T.
 GCM — оболочка с форматом nonce || C || T. Явный nonce предназначен для
@@ -9,7 +9,7 @@ from secrets import compare_digest
 
 from cryptocore import csprng
 from cryptocore.aead import AuthenticationError, aad_chunks
-from cryptocore.aes import AES128
+from cryptocore.aes import AESBlockCipher
 
 _R = 0xE1000000000000000000000000000000
 MAX_DATA_BYTES = ((1 << 32) - 2) * 16
@@ -133,7 +133,7 @@ class GCMAuthenticator:
 
     def __init__(self, key, nonce, aad=b""):
         """Проверяет ключ/nonce и полностью поглощает AAD до ciphertext."""
-        self.aes = AES128(key)
+        self.aes = AESBlockCipher(key)
         self.j0 = _j0(self.aes, nonce)
         self._ghash = GHASH(self.aes.encrypt_block(bytes(16)))
         self._aad_length = 0
@@ -200,7 +200,7 @@ class GCM:
 
     def __init__(self, key: bytes, nonce: bytes | None = None):
         """Проверяет ключ и необязательный фиксированный nonce для тестов."""
-        aes = AES128(key)  # Проверяем ключ даже до первой операции.
+        aes = AESBlockCipher(key)  # Проверяем ключ даже до первой операции.
         if nonce is not None:
             _j0(aes, nonce)
         self._key = bytes(key)

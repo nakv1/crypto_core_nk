@@ -56,3 +56,18 @@ def test_decrypt_rejects_invalid_ciphertext_length(ciphertext):
 def test_raw_functions_require_complete_blocks(operation):
     with pytest.raises(ValueError):
         operation(KEY, b"incomplete")
+
+
+def test_aes256_matches_full_nist_vector():
+    """NIST SP 800-38A, F.1.5/F.1.6, четыре блока AES-256."""
+    key = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
+    plaintext = bytes.fromhex(
+        "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+        "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+    )
+    ciphertext = bytes.fromhex(
+        "f3eed1bdb5d2a03c064b5a7e3db181f8591ccb10d410ed26dc5ba74a31362870"
+        "b6ed21b99ca6f4f9f153e7b1beafed1d23304b7a39f9f3ff067d8d8f9e24ecc7"
+    )
+    assert encrypt_raw(key, plaintext) == ciphertext
+    assert decrypt_raw(key, ciphertext) == plaintext

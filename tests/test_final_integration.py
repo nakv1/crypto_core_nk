@@ -174,7 +174,7 @@ def test_etm_key_material_is_measured_in_bytes(shape):
 def test_etm_rejects_48_elements_that_are_not_48_bytes():
     view = memoryview(bytes(192)).cast("I")
     assert len(view) == 48
-    with pytest.raises(ValueError, match="48 bytes"):
+    with pytest.raises(ValueError, match="48 or 64 bytes"):
         EncryptThenMAC(view)
 
 

@@ -12,18 +12,10 @@ from cryptocore.modes.ctr import encrypt as encrypt_ctr
 from cryptocore.modes.ofb import encrypt as encrypt_ofb
 
 
-KEY_HEX = "000102030405060708090a0b0c0d0e0f"
-KEY = bytes.fromhex(KEY_HEX)
 IV_HEX = "101112131415161718191a1b1c1d1e1f"
 IV = bytes.fromhex(IV_HEX)
 PLAINTEXT = bytes([0x00, 0xFF]) + bytes(range(45))
 
-OPENSSL_CIPHERS = {
-    "cbc": "aes-128-cbc",
-    "cfb": "aes-128-cfb",
-    "ofb": "aes-128-ofb",
-    "ctr": "aes-128-ctr",
-}
 MODE_ENCRYPTORS = {
     "cbc": encrypt_cbc,
     "cfb": encrypt_cfb,
@@ -87,7 +79,7 @@ def _assert_openssl_succeeded(result, command):
     )
 
 
-def _cli_arguments(mode, operation, input_path, output_path, iv=None):
+def _cli_arguments(mode, operation, input_path, output_path, key, iv=None):
     """Формирование аргументов CryptoCore для тестов совместимости."""
     arguments = [
         "--algorithm",
@@ -96,7 +88,7 @@ def _cli_arguments(mode, operation, input_path, output_path, iv=None):
         mode,
         operation,
         "--key",
-        KEY_HEX,
+        key.hex(),
         "--input",
         str(input_path),
         "--output",
@@ -113,7 +105,12 @@ def openssl_path():
     return _find_openssl()
 
 
-def test_ecb_cryptocore_encrypt_openssl_decrypt(openssl_path, tmp_path):
+@pytest.fixture(params=[16, 32], ids=["aes128", "aes256"])
+def key(request):
+    return bytes(range(request.param))
+
+
+def test_ecb_cryptocore_encrypt_openssl_decrypt(openssl_path, tmp_path, key):
     plaintext_path = tmp_path / "plaintext.bin"
     cryptocore_ciphertext_path = tmp_path / "cryptocore-ciphertext.bin"
     openssl_plaintext_path = tmp_path / "openssl-plaintext.bin"
@@ -125,6 +122,7 @@ def test_ecb_cryptocore_encrypt_openssl_decrypt(openssl_path, tmp_path):
             "--encrypt",
             plaintext_path,
             cryptocore_ciphertext_path,
+            key,
         )
     )
 
@@ -132,10 +130,10 @@ def test_ecb_cryptocore_encrypt_openssl_decrypt(openssl_path, tmp_path):
     command = [
         openssl_path,
         "enc",
-        "-aes-128-ecb",
+        f"-aes-{len(key) * 8}-ecb",
         "-d",
         "-K",
-        KEY_HEX,
+        key.hex(),
         "-in",
         str(cryptocore_ciphertext_path),
         "-out",
@@ -147,7 +145,7 @@ def test_ecb_cryptocore_encrypt_openssl_decrypt(openssl_path, tmp_path):
     assert openssl_plaintext_path.read_bytes() == PLAINTEXT
 
 
-def test_ecb_openssl_encrypt_cryptocore_decrypt(openssl_path, tmp_path):
+def test_ecb_openssl_encrypt_cryptocore_decrypt(openssl_path, tmp_path, key):
     plaintext_path = tmp_path / "plaintext.bin"
     openssl_ciphertext_path = tmp_path / "openssl-ciphertext.bin"
     cryptocore_plaintext_path = tmp_path / "cryptocore-plaintext.bin"
@@ -156,9 +154,9 @@ def test_ecb_openssl_encrypt_cryptocore_decrypt(openssl_path, tmp_path):
     command = [
         openssl_path,
         "enc",
-        "-aes-128-ecb",
+        f"-aes-{len(key) * 8}-ecb",
         "-K",
-        KEY_HEX,
+        key.hex(),
         "-in",
         str(plaintext_path),
         "-out",
@@ -173,6 +171,7 @@ def test_ecb_openssl_encrypt_cryptocore_decrypt(openssl_path, tmp_path):
             "--decrypt",
             openssl_ciphertext_path,
             cryptocore_plaintext_path,
+            key,
         )
     )
 
@@ -182,7 +181,7 @@ def test_ecb_openssl_encrypt_cryptocore_decrypt(openssl_path, tmp_path):
 
 @pytest.mark.parametrize("mode", ["cbc", "cfb", "ofb", "ctr"])
 def test_cryptocore_encrypt_openssl_decrypt(
-    mode, openssl_path, tmp_path, monkeypatch
+    mode, openssl_path, tmp_path, monkeypatch, key
 ):
     plaintext_path = tmp_path / "plaintext.bin"
     cryptocore_cipher_path = tmp_path / "cryptocore-cipher.bin"
@@ -199,6 +198,7 @@ def test_cryptocore_encrypt_openssl_decrypt(
             "--encrypt",
             plaintext_path,
             cryptocore_cipher_path,
+            key,
         )
     )
 
@@ -213,10 +213,10 @@ def test_cryptocore_encrypt_openssl_decrypt(
     command = [
         openssl_path,
         "enc",
-        f"-{OPENSSL_CIPHERS[mode]}",
+        f"-aes-{len(key) * 8}-{mode}",
         "-d",
         "-K",
-        KEY_HEX,
+        key.hex(),
         "-iv",
         iv.hex(),
         "-in",
@@ -231,7 +231,7 @@ def test_cryptocore_encrypt_openssl_decrypt(
 
 
 @pytest.mark.parametrize("mode", ["cbc", "cfb", "ofb", "ctr"])
-def test_openssl_encrypt_cryptocore_decrypt(mode, openssl_path, tmp_path):
+def test_openssl_encrypt_cryptocore_decrypt(mode, openssl_path, tmp_path, key):
     plaintext_path = tmp_path / "plaintext.bin"
     openssl_ciphertext_path = tmp_path / "openssl-ciphertext.bin"
     cryptocore_plaintext_path = tmp_path / "cryptocore-plaintext.bin"
@@ -240,9 +240,9 @@ def test_openssl_encrypt_cryptocore_decrypt(mode, openssl_path, tmp_path):
     command = [
         openssl_path,
         "enc",
-        f"-{OPENSSL_CIPHERS[mode]}",
+        f"-aes-{len(key) * 8}-{mode}",
         "-K",
-        KEY_HEX,
+        key.hex(),
         "-iv",
         IV_HEX,
         "-in",
@@ -259,6 +259,7 @@ def test_openssl_encrypt_cryptocore_decrypt(mode, openssl_path, tmp_path):
             "--decrypt",
             openssl_ciphertext_path,
             cryptocore_plaintext_path,
+            key,
             iv=IV_HEX,
         )
     )
@@ -266,5 +267,5 @@ def test_openssl_encrypt_cryptocore_decrypt(mode, openssl_path, tmp_path):
     assert cryptocore_result == 0
     assert cryptocore_plaintext_path.read_bytes() == PLAINTEXT
     assert openssl_ciphertext_path.read_bytes() == MODE_ENCRYPTORS[mode](
-        KEY, IV, PLAINTEXT
+        key, IV, PLAINTEXT
     )
