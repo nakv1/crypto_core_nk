@@ -36,6 +36,56 @@ HMAC и отказы при подмене с сохранением прежн�
 Инспекции изменённых модулей не нашли ошибок. PyCharm сообщил успешную
 сборку с ограниченной доступностью build diagnostics; `git diff --check` прошёл.
 
+### Повторная проверка ресурсных тестов
+
+После расширения AES выполнены все четыре ранее пропущенных ресурсных
+теста в том же окружении с включённым ускорением:
+
+```powershell
+$env:CRYPTOCORE_RUN_LARGE_TESTS="1"
+$env:CRYPTOCORE_PURE_PYTHON="0"
+python -m pytest -q -s tests/test_large_file_hash.py tests/test_large_file_hmac.py tests/test_large_aad.py --junitxml=verification_tmp/resource-tests-final.xml
+```
+
+Результат: **4 passed за 65.98 с**, пропусков нет.
+
+| Проверка | Объём | Время обработки, с | Результат |
+|---|---:|---:|---|
+| SHA-256 | 1025 МиБ | 12.359 | совпадение с `hashlib` |
+| SHA3-256 | 1025 МиБ | 13.883 | совпадение с `hashlib` |
+| HMAC-SHA256 | 1025 МиБ | 11.970 | совпадение с эталоном |
+| GCM с потоковым AAD | 65 МиБ AAD | 17.822 | проверка тега и расшифрование успешны |
+
+Для HMAC лимит процесса — 536870912 байт, пиковая committed memory —
+299724800 байт; для AAD лимит — 67108864, пик — 11522048 байт.
+В обоих случаях попытка выделить весь вход в память завершилась
+`MemoryError`, потоковая обработка прошла. Время общего запуска включает
+подготовку файлов и эталонов; параллельно выполнялся контроль обычного Python.
+Эти результаты дополняют полный прогон 2344 тестов выше: четыре ресурсные
+проверки выполнены отдельно, единый полный набор заново не запускался.
+
+### Контроль без загрузки Numba
+
+С `CRYPTOCORE_PURE_PYTHON=1` отдельно выполнены тесты SHA-256, SHA3-256,
+HMAC-SHA256, PBKDF2-HMAC-SHA256 и иерархии ключей:
+
+```powershell
+$env:CRYPTOCORE_PURE_PYTHON="1"
+python -m pytest -q tests/test_sha256.py tests/test_sha3_256.py tests/test_hmac.py tests/test_pbkdf2.py tests/test_key_hierarchy.py -k "not python_and_compiled_chains_match and not one_million_iterations_with_multiple_blocks" --junitxml=verification_tmp/pure-python-control.xml
+```
+
+Результат: **480 passed, 13 deselected за 168.22 с**, ошибок и пропусков нет.
+Фильтр исключает 12 сценариев сравнения Python/JIT и миллионную цепочку,
+которые намеренно включают JIT внутри теста. Проверка RFC с 80000 итераций
+и 64-байтным результатом выполнена на обычном Python.
+
+В фактическом запуске pytest вызывался через `pytest.main` из Python;
+после завершения в том же процессе проверено
+`assert "numba" not in sys.modules`. Проверка прошла и напечатала
+`Numba was not imported`. Это подтверждает работу выбранного набора
+собственных алгоритмов без загрузки компилятора. Ресурсные тесты выше
+выполнялись отдельно с ускорением.
+
 ## Проверка генератора через NIST STS
 
 ### Зачем
